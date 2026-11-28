@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Calendar, Refresh } from '@element-plus/icons-vue';
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, useTemplateRef } from 'vue';
+import type { PublicChannelTag } from '../../../types';
 import PublicChannelTagNavigation from '../PublicChannelTagNavigation.vue';
 
 const props = defineProps<{
   layout: 'article' | 'waterfall';
-  tags: readonly string[];
+  tags: readonly PublicChannelTag[];
   activeTag: string;
   refreshing: boolean;
   refreshDisabled: boolean;

@@ -4,10 +4,12 @@ import {
   journalChannelSchema,
   journalUnlockRequestSchema,
   type JournalProtectedEntryPreview,
+  type JournalPublicChannelTagsResponse,
 } from '../../shared/journalProtocol.js';
 import { accessPasswordMatches, type JournalAuth } from '../auth.js';
 import { journalVisitorClientHash } from '../interactions/interactionIdentity.js';
 import type { JournalPublishedAccess, JournalRepository } from '../data/repository.js';
+import type { JournalSiteProfileService } from '../siteProfileService.js';
 
 const publicFeedQuerySchema = z.object({
   cursor: z.string().min(1).optional(),
@@ -28,7 +30,27 @@ export async function registerPublicFeedRoutes(
   auth: JournalAuth,
   repository: JournalRepository,
   visitorSecret: string,
+  siteProfile: JournalSiteProfileService,
 ): Promise<void> {
+  server.get('/api/feed/tags', async (request, reply) => {
+    const query = z.object({ channel: journalChannelSchema.default('life') }).parse(request.query);
+    reply.header('Cache-Control', 'private, no-store');
+    const remainingTags = new Map(
+      repository.listPublicChannelTags(query.channel).map(({ tag, count }) => [tag, count]),
+    );
+    const response: JournalPublicChannelTagsResponse = { channel: query.channel, tags: [] };
+    for (const tag of siteProfile.getProfile().channelTags[query.channel]) {
+      const count = remainingTags.get(tag);
+      if (count === undefined) continue;
+      response.tags.push({ tag, count, pinned: true });
+      remainingTags.delete(tag);
+    }
+    for (const [tag, count] of remainingTags) {
+      response.tags.push({ tag, count, pinned: false });
+    }
+    return response;
+  });
+
   server.get('/api/feed', async (request, reply) => {
     const query = publicFeedQuerySchema.parse(request.query);
     reply.header('Vary', 'Cookie, X-Journal-Visitor-Id');

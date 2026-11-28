@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, onUpdated, useTemplateRef } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, onUpdated, shallowRef, useTemplateRef } from 'vue';
+import type { PublicChannelTag } from '../../types';
+import PublicChannelTagsDialog from './PublicChannelTagsDialog.vue';
 
 const props = defineProps<{
-  tags: readonly string[];
+  tags: readonly PublicChannelTag[];
   activeTag: string;
   align?: 'center' | 'start';
 }>();
@@ -12,11 +14,20 @@ const emit = defineEmits<{
 }>();
 
 const navigation = useTemplateRef<HTMLElement>('navigation');
+const dialogOpen = shallowRef(false);
 const visible = computed(() => props.tags.length > 0 || props.activeTag.length > 0);
-const navigationTags = computed(() => {
-  if (!props.activeTag || props.tags.includes(props.activeTag)) return props.tags;
-  return [...props.tags, props.activeTag];
+const navigationTags = computed<Array<{ tag: string; count?: number }>>(() => {
+  const tags: Array<{ tag: string; count?: number }> = props.tags.slice(0, 10);
+  if (props.activeTag && !tags.some(item => item.tag === props.activeTag)) {
+    const activeTag = props.tags.find(item => item.tag === props.activeTag);
+    tags.push(activeTag ?? { tag: props.activeTag });
+  }
+  return tags;
 });
+
+function closeDialog(): void {
+  dialogOpen.value = false;
+}
 
 function selectTag(tag: string): void {
   if (tag === props.activeTag) return;
@@ -48,6 +59,7 @@ function keepActiveTagVisible(): void {
 onMounted(keepActiveTagVisible);
 onUpdated(keepActiveTagVisible);
 onActivated(keepActiveTagVisible);
+onDeactivated(closeDialog);
 </script>
 
 <template>
@@ -69,15 +81,33 @@ onActivated(keepActiveTagVisible);
     </button>
     <button
       v-for="tag in navigationTags"
-      :key="tag"
+      :key="tag.tag"
       class="public-tag-navigation__item"
-      :class="{ 'public-tag-navigation__item--active': tag === activeTag }"
+      :class="{ 'public-tag-navigation__item--active': tag.tag === activeTag }"
       type="button"
-      :aria-current="tag === activeTag ? 'page' : undefined"
-      @click="selectTag(tag)"
+      :aria-current="tag.tag === activeTag ? 'page' : undefined"
+      @click="selectTag(tag.tag)"
     >
-      {{ tag }}
+      {{ tag.tag }}
+      <span v-if="tag.count !== undefined" class="public-tag-navigation__count">{{ tag.count }}</span>
     </button>
+    <button
+      v-if="tags.length > 10"
+      class="public-tag-navigation__item"
+      type="button"
+      aria-haspopup="dialog"
+      :aria-expanded="dialogOpen"
+      @click="dialogOpen = true"
+    >
+      全部标签 ({{ tags.length }})
+    </button>
+    <PublicChannelTagsDialog
+      v-if="dialogOpen"
+      :tags="tags"
+      :active-tag="activeTag"
+      @select="selectTag"
+      @close="closeDialog"
+    />
   </nav>
 </template>
 
@@ -119,6 +149,13 @@ onActivated(keepActiveTagVisible);
 .public-tag-navigation__item:focus-visible {
   background: var(--surface-muted);
   color: var(--text-primary);
+}
+
+.public-tag-navigation__count {
+  margin-inline-start: 0.3rem;
+  font-size: 0.75em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
 .public-tag-navigation__item--active,

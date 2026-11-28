@@ -21,6 +21,21 @@ export type JournalPublicationStatus = z.infer<typeof journalPublicationStatusSc
 export const journalChannelSchema = z.enum(['life', 'article', 'interest']);
 export type JournalChannel = z.infer<typeof journalChannelSchema>;
 
+export const journalPublicChannelTagSchema = z.object({
+  tag: z.string().min(1),
+  count: z.number().int().positive(),
+  pinned: z.boolean(),
+});
+export type JournalPublicChannelTag = z.infer<typeof journalPublicChannelTagSchema>;
+
+export const journalPublicChannelTagsResponseSchema = z.object({
+  channel: journalChannelSchema,
+  tags: z.array(journalPublicChannelTagSchema),
+});
+export type JournalPublicChannelTagsResponse = z.infer<
+  typeof journalPublicChannelTagsResponseSchema
+>;
+
 export const journalPlainChannelSchema = z.enum(['life', 'interest']);
 export type JournalPlainChannel = z.infer<typeof journalPlainChannelSchema>;
 

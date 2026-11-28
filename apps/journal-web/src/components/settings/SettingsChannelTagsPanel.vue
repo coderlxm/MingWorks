@@ -79,7 +79,7 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
 <template>
   <SettingsSection
     title="频道标签"
-    :description="`编排公开信息流中常驻的标签入口及展示顺序，每个频道最多 ${MAX_CHANNEL_TAGS} 个，“全部”入口固定显示。`"
+    :description="`配置各频道的优先置顶标签及顺序，每个频道最多 ${MAX_CHANNEL_TAGS} 个；仅当标签有公开内容时展示，其余高频标签自动补充，“全部”入口固定显示。`"
   >
     <SettingsCard
       v-for="group in channelTagGroups"
@@ -127,7 +127,7 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
           </span>
         </li>
       </ol>
-      <p v-else class="channel-tags__empty">暂未配置常驻标签，访客只会看到“全部”。</p>
+      <p v-else class="channel-tags__empty">暂未配置置顶标签，公开信息流将直接按高频内容标签展示。</p>
 
       <div class="channel-tags__input-row">
         <input

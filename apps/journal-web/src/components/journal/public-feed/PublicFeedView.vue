@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, shallowRef } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
+import { fetchPublicChannelTags } from '../../../api/entries';
 import { useJournalErrorMessage } from '../../../composables/useJournalErrorMessage';
 import { useJournalApi } from '../../../composables/useJournalApi';
 import { journalChannels, publicFeedPath } from '../../../journalChannels';
-import { useSiteProfileStore } from '../../../stores/siteProfile';
 import {
   isProtectedJournalEntry,
   type JournalChannel,
   type JournalEntry,
   type JournalInteractionSummary,
   type ProtectedJournalEntryPreview,
+  type PublicChannelTag,
   type PublicJournalFeedItem,
 } from '../../../types';
+import { showMessage } from '../../../utils/message';
 import JournalPullRefresh from '../../ui/JournalPullRefresh.vue';
 import JournalDetailOverlay from '../JournalDetailOverlay.vue';
 import PublicFeedHeader from './PublicFeedHeader.vue';
@@ -36,7 +38,8 @@ const emit = defineEmits<{
 
 const journal = useJournalApi();
 const router = useRouter();
-const siteProfile = useSiteProfileStore();
+const publicChannelTags = shallowRef<readonly PublicChannelTag[]>([]);
+let channelTagsRequest = 0;
 const initialLoadPending = shallowRef(true);
 const refreshing = shallowRef(false);
 const refreshRequestComplete = shallowRef(false);
@@ -75,10 +78,6 @@ const feedEntries = computed<readonly PublicJournalFeedItem[]>(() => {
     return entry;
   });
 });
-const publicChannelTags = computed<readonly string[]>(() => {
-  if (siteProfile.profile === null) return [];
-  return siteProfile.profile.channelTags[props.channel];
-});
 const publicLayout = computed(() =>
   journalChannels.find(item => item.value === props.channel)!.layout,
 );
@@ -112,11 +111,18 @@ useJournalErrorMessage(journal.error, () =>
 
 onMounted(async () => {
   try {
-    await journal.loadPublic({ channel: props.channel, tag: props.initialTag });
+    await Promise.all([
+      journal.loadPublic({ channel: props.channel, tag: props.initialTag }),
+      loadPublicChannelTags(),
+    ]);
     journal.mergeRevealedPublicEntries(props.revealedPublicEntries);
   } finally {
     initialLoadPending.value = false;
   }
+});
+
+onBeforeUnmount(() => {
+  channelTagsRequest += 1;
 });
 
 onActivated(() => {
@@ -126,6 +132,22 @@ onActivated(() => {
     && (window.history.state as { journalAssetChanged?: boolean } | null)?.journalAssetChanged
   ) void refreshFeed();
 });
+
+async function loadPublicChannelTags(): Promise<void> {
+  const channel = props.channel;
+  const request = ++channelTagsRequest;
+  try {
+    const response = await fetchPublicChannelTags(channel);
+    if (request !== channelTagsRequest || channel !== props.channel) return;
+    publicChannelTags.value = response.tags;
+  } catch (error) {
+    if (request !== channelTagsRequest || channel !== props.channel) return;
+    showMessage({
+      message: `加载频道标签失败：${error instanceof Error ? error.message : String(error)}`,
+      type: 'error',
+    });
+  }
+}
 
 function isArticleEntry(entry: PublicJournalFeedItem): entry is JournalEntry {
   return !isProtectedJournalEntry(entry) && entry.bodyFormat === 'rich';
@@ -231,7 +253,10 @@ async function refreshFeed(): Promise<void> {
   refreshing.value = true;
   refreshRequestComplete.value = false;
 
-  await journal.loadPublic({ channel: props.channel, tag: props.initialTag });
+  await Promise.all([
+    journal.loadPublic({ channel: props.channel, tag: props.initialTag }),
+    loadPublicChannelTags(),
+  ]);
   journal.mergeRevealedPublicEntries(props.revealedPublicEntries);
 
   refreshRequestComplete.value = true;

@@ -469,6 +469,24 @@ function foldAsciiCharacter(character: string): string {
     : character;
 }
 
+function compareCodePoints(left: string, right: string): number {
+  const leftPoints = Array.from(left, character => character.codePointAt(0)!);
+  const rightPoints = Array.from(right, character => character.codePointAt(0)!);
+  for (let index = 0; index < Math.min(leftPoints.length, rightPoints.length); index += 1) {
+    const difference = leftPoints[index]! - rightPoints[index]!;
+    if (difference !== 0) return difference;
+  }
+  return leftPoints.length - rightPoints.length;
+}
+
+function parseStoredEntryTags(tagsJson: string): string[] {
+  const tags: unknown = JSON.parse(tagsJson);
+  if (!Array.isArray(tags) || !tags.every(item => typeof item === 'string' && item.trim() !== '')) {
+    throw new Error('Stored journal entry tags_json is invalid.');
+  }
+  return tags;
+}
+
 function asciiInsensitiveIndexOf(value: string, query: string): number {
   const valueCharacters = [...value].map(foldAsciiCharacter);
   const queryCharacters = [...query].map(foldAsciiCharacter);
@@ -1326,6 +1344,42 @@ export class JournalRepository {
       };
     });
     return remove();
+  }
+
+  listPublicChannelTags(channel: JournalChannel): Array<{ tag: string; count: number }> {
+    const rows = this.database.prepare(`
+      SELECT e.tags_json, e.source_created_at
+      FROM journal_entries e
+      WHERE ${this.groupRepresentativeCondition('e')}
+        AND e.publication_status = 'published'
+        AND e.visibility = 'public'
+        AND e.channel = ?
+    `).all(channel) as Array<Pick<EntryRow, 'tags_json' | 'source_created_at'>>;
+    const tagCounts = new Map<string, { tag: string; count: number; latestAt: string }>();
+    for (const row of rows) {
+      for (const tag of new Set(parseStoredEntryTags(row.tags_json))) {
+        const existing = tagCounts.get(tag);
+        if (existing) {
+          existing.count += 1;
+          if (compareCodePoints(row.source_created_at, existing.latestAt) > 0) {
+            existing.latestAt = row.source_created_at;
+          }
+        } else {
+          tagCounts.set(tag, { tag, count: 1, latestAt: row.source_created_at });
+        }
+      }
+    }
+    return [...tagCounts.values()]
+      .sort((left, right) => (
+        right.count - left.count
+        || compareCodePoints(right.latestAt, left.latestAt)
+        || compareCodePoints(
+          left.tag.replace(/[A-Z]/g, foldAsciiCharacter),
+          right.tag.replace(/[A-Z]/g, foldAsciiCharacter),
+        )
+        || compareCodePoints(left.tag, right.tag)
+      ))
+      .map(({ tag, count }) => ({ tag, count }));
   }
 
   listPublicFeed(filters: {
@@ -2570,7 +2624,7 @@ export class JournalRepository {
       publicationStatus: row.publication_status,
       channel: row.channel,
       visibility: row.visibility,
-      tags: z.array(z.string()).parse(JSON.parse(row.tags_json)),
+      tags: parseStoredEntryTags(row.tags_json),
       pinned: row.pinned === 1,
       aiGenerated: row.ai_generated === 1,
       structuredContent: parseStructuredContent(row.structured_content_json),

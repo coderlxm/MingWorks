@@ -7,6 +7,17 @@ export type AssetView = 'waterfall' | 'table';
 
 export type ChannelTags = Record<JournalChannel, string[]>;
 
+export interface PublicChannelTag {
+  tag: string;
+  count: number;
+  pinned: boolean;
+}
+
+export interface PublicChannelTagsResponse {
+  channel: JournalChannel;
+  tags: PublicChannelTag[];
+}
+
 export type JournalSourceKind = 'telegram' | 'web';
 export type JournalBodyFormat = 'plain' | 'rich';
 export type JournalAssetSourceKind = 'telegram' | 'web' | 'drive';

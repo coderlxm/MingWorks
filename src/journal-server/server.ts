@@ -247,7 +247,7 @@ export async function createJournalServer(config: JournalServerConfig): Promise<
     storage,
   });
   await registerPublicDiscoveryRoutes(server, auth, repository);
-  await registerPublicFeedRoutes(server, auth, repository, config.cookieSecret);
+  await registerPublicFeedRoutes(server, auth, repository, config.cookieSecret, siteProfileService);
   await registerPrivateEntryRoutes(
     server,
     auth,

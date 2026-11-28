@@ -8,6 +8,7 @@ import type {
   JournalPage,
   JournalChannel,
   JournalPlainChannel,
+  PublicChannelTagsResponse,
   PublicJournalEntryResponse,
   PublicJournalFeed,
   JournalVisibility,
@@ -39,6 +40,11 @@ export function fetchPublicFeed(options: {
     `/api/feed${query}`,
     withVisitorId({}, options.visitorId),
   );
+}
+
+export function fetchPublicChannelTags(channel: JournalChannel): Promise<PublicChannelTagsResponse> {
+  const params = new URLSearchParams({ channel });
+  return requestJson<PublicChannelTagsResponse>(`/api/feed/tags?${params.toString()}`);
 }
 
 export function fetchPublicEntry(
