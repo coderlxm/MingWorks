@@ -126,18 +126,19 @@ onBeforeUnmount(disconnectObserver);
 .feed__public-heading {
   --public-actions-space: 5.2rem;
 
-  position: relative;
-  display: block;
+  display: grid;
+  grid-template-columns: var(--public-actions-space) minmax(0, 1fr) var(--public-actions-space);
+  align-items: center;
+  gap: 0.5rem;
   min-width: 0;
-  min-height: 1.5rem;
+  min-height: 2rem;
   padding: 0 0.15rem;
 }
 
 .feed__public-tags {
-  box-sizing: border-box;
+  grid-column: 2;
   width: 100%;
   min-width: 0;
-  padding-inline: var(--public-actions-space);
 }
 
 .feed__public-intro--article .feed__public-heading {
@@ -146,24 +147,23 @@ onBeforeUnmount(disconnectObserver);
   max-width: 82rem;
   margin-inline: auto;
   padding-inline: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .feed__public-intro--article .feed__public-tags {
-  padding-inline: 0 var(--public-actions-space);
+  grid-column: 1;
 }
 
 .feed__public-actions {
-  position: absolute;
-  top: 50%;
-  right: 0.15rem;
+  grid-column: 3;
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  transform: translateY(-50%);
 }
 
 .feed__public-intro--article .feed__public-actions {
-  right: 0;
+  grid-column: 2;
 }
 
 .feed__public-action {
@@ -213,21 +213,20 @@ onBeforeUnmount(disconnectObserver);
     padding: 0;
   }
 
-  .feed__public-heading {
-    display: grid;
-    align-items: center;
+  .feed__public-heading,
+  .feed__public-intro--article .feed__public-heading {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.35rem;
   }
 
   .feed__public-tags,
   .feed__public-intro--article .feed__public-tags {
-    padding-inline: 0;
+    grid-column: 1;
   }
 
-  .feed__public-actions {
-    position: static;
-    transform: none;
+  .feed__public-actions,
+  .feed__public-intro--article .feed__public-actions {
+    grid-column: 2;
   }
 
   .feed__public-refresh {
