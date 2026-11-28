@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, shallowRef } from 'vue';
+import { computed, nextTick, onActivated, onMounted, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
-import { fetchPublicChannelTags } from '../../../api/entries';
 import { useJournalErrorMessage } from '../../../composables/useJournalErrorMessage';
 import { useJournalApi } from '../../../composables/useJournalApi';
+import { usePublicChannelTags } from '../../../composables/usePublicChannelTags';
 import { journalChannels, publicFeedPath } from '../../../journalChannels';
 import {
   isProtectedJournalEntry,
@@ -11,10 +11,8 @@ import {
   type JournalEntry,
   type JournalInteractionSummary,
   type ProtectedJournalEntryPreview,
-  type PublicChannelTag,
   type PublicJournalFeedItem,
 } from '../../../types';
-import { showMessage } from '../../../utils/message';
 import JournalPullRefresh from '../../ui/JournalPullRefresh.vue';
 import JournalDetailOverlay from '../JournalDetailOverlay.vue';
 import PublicFeedHeader from './PublicFeedHeader.vue';
@@ -38,8 +36,11 @@ const emit = defineEmits<{
 
 const journal = useJournalApi();
 const router = useRouter();
-const publicChannelTags = shallowRef<readonly PublicChannelTag[]>([]);
-let channelTagsRequest = 0;
+const {
+  tags: publicChannelTags,
+  ensureLoaded: ensureChannelTagsLoaded,
+  refresh: refreshChannelTags,
+} = usePublicChannelTags(() => props.channel);
 const initialLoadPending = shallowRef(true);
 const refreshing = shallowRef(false);
 const refreshRequestComplete = shallowRef(false);
@@ -113,16 +114,12 @@ onMounted(async () => {
   try {
     await Promise.all([
       journal.loadPublic({ channel: props.channel, tag: props.initialTag }),
-      loadPublicChannelTags(),
+      ensureChannelTagsLoaded(),
     ]);
     journal.mergeRevealedPublicEntries(props.revealedPublicEntries);
   } finally {
     initialLoadPending.value = false;
   }
-});
-
-onBeforeUnmount(() => {
-  channelTagsRequest += 1;
 });
 
 onActivated(() => {
@@ -132,22 +129,6 @@ onActivated(() => {
     && (window.history.state as { journalAssetChanged?: boolean } | null)?.journalAssetChanged
   ) void refreshFeed();
 });
-
-async function loadPublicChannelTags(): Promise<void> {
-  const channel = props.channel;
-  const request = ++channelTagsRequest;
-  try {
-    const response = await fetchPublicChannelTags(channel);
-    if (request !== channelTagsRequest || channel !== props.channel) return;
-    publicChannelTags.value = response.tags;
-  } catch (error) {
-    if (request !== channelTagsRequest || channel !== props.channel) return;
-    showMessage({
-      message: `加载频道标签失败：${error instanceof Error ? error.message : String(error)}`,
-      type: 'error',
-    });
-  }
-}
 
 function isArticleEntry(entry: PublicJournalFeedItem): entry is JournalEntry {
   return !isProtectedJournalEntry(entry) && entry.bodyFormat === 'rich';
@@ -255,7 +236,7 @@ async function refreshFeed(): Promise<void> {
 
   await Promise.all([
     journal.loadPublic({ channel: props.channel, tag: props.initialTag }),
-    loadPublicChannelTags(),
+    refreshChannelTags(),
   ]);
   journal.mergeRevealedPublicEntries(props.revealedPublicEntries);
 
