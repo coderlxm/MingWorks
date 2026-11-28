@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { Calendar, Refresh } from '@element-plus/icons-vue';
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, useTemplateRef } from 'vue';
+import { Calendar, PriceTag, Refresh } from '@element-plus/icons-vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, useTemplateRef } from 'vue';
+import { MAX_VISIBLE_PUBLIC_CHANNEL_TAGS } from '../../../journalChannels';
 import type { PublicChannelTag } from '../../../types';
 import PublicChannelTagNavigation from '../PublicChannelTagNavigation.vue';
+import PublicChannelTagsDialog from '../PublicChannelTagsDialog.vue';
 
 const props = defineProps<{
   layout: 'article' | 'waterfall';
@@ -20,7 +22,17 @@ const emit = defineEmits<{
 
 const sentinel = useTemplateRef<HTMLElement>('sentinel');
 const stuck = shallowRef(false);
+const tagsDialogOpen = shallowRef(false);
+const hasMoreTags = computed(() => props.tags.length > MAX_VISIBLE_PUBLIC_CHANNEL_TAGS);
 let observer: IntersectionObserver | null = null;
+
+function closeTagsDialog(): void {
+  tagsDialogOpen.value = false;
+}
+
+function selectTagFromDialog(tag: string): void {
+  if (tag !== props.activeTag) emit('select', tag);
+}
 
 function disconnectObserver(): void {
   observer?.disconnect();
@@ -40,7 +52,10 @@ function observeStickyHeader(): void {
 
 onMounted(observeStickyHeader);
 onActivated(observeStickyHeader);
-onDeactivated(disconnectObserver);
+onDeactivated(() => {
+  disconnectObserver();
+  closeTagsDialog();
+});
 onBeforeUnmount(disconnectObserver);
 </script>
 
@@ -58,7 +73,10 @@ onBeforeUnmount(disconnectObserver);
       'feed__public-intro--stuck': layout === 'article' && stuck,
     }"
   >
-    <div class="feed__public-heading">
+    <div
+      class="feed__public-heading"
+      :class="{ 'feed__public-heading--with-all-tags': hasMoreTags }"
+    >
       <PublicChannelTagNavigation
         class="feed__public-tags"
         :tags="tags"
@@ -67,6 +85,18 @@ onBeforeUnmount(disconnectObserver);
         @select="emit('select', $event)"
       />
       <div class="feed__public-actions">
+        <button
+          v-if="hasMoreTags"
+          class="feed__public-action"
+          type="button"
+          aria-label="查看全部标签"
+          title="全部标签"
+          aria-haspopup="dialog"
+          :aria-expanded="tagsDialogOpen"
+          @click="tagsDialogOpen = true"
+        >
+          <PriceTag aria-hidden="true" />
+        </button>
         <button
           class="feed__public-action"
           type="button"
@@ -89,6 +119,13 @@ onBeforeUnmount(disconnectObserver);
         </button>
       </div>
     </div>
+    <PublicChannelTagsDialog
+      v-if="tagsDialogOpen"
+      :tags="tags"
+      :active-tag="activeTag"
+      @select="selectTagFromDialog"
+      @close="closeTagsDialog"
+    />
   </div>
 </template>
 
@@ -133,6 +170,10 @@ onBeforeUnmount(disconnectObserver);
   min-width: 0;
   min-height: 2rem;
   padding: 0 0.15rem;
+}
+
+.feed__public-heading--with-all-tags {
+  --public-actions-space: 7.4rem;
 }
 
 .feed__public-tags {

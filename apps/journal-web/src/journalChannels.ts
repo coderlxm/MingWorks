@@ -24,6 +24,8 @@ export const plainJournalChannels: readonly JournalPlainChannelOption[] = [
   journalChannels[2],
 ];
 
+export const MAX_VISIBLE_PUBLIC_CHANNEL_TAGS = 8;
+
 export function isJournalChannel(value: string): value is JournalChannel {
   return journalChannels.some(channel => channel.value === value);
 }

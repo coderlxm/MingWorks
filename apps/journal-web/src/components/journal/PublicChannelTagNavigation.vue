@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, onUpdated, shallowRef, useTemplateRef } from 'vue';
+import { computed, onActivated, onMounted, onUpdated, useTemplateRef } from 'vue';
+import { MAX_VISIBLE_PUBLIC_CHANNEL_TAGS } from '../../journalChannels';
 import type { PublicChannelTag } from '../../types';
-import PublicChannelTagsDialog from './PublicChannelTagsDialog.vue';
-
-const MAX_VISIBLE_TAGS = 8;
 
 const props = defineProps<{
   tags: readonly PublicChannelTag[];
@@ -16,20 +14,14 @@ const emit = defineEmits<{
 }>();
 
 const navigation = useTemplateRef<HTMLElement>('navigation');
-const dialogOpen = shallowRef(false);
 const visible = computed(() => props.tags.length > 0 || props.activeTag.length > 0);
-const hasMoreTags = computed(() => props.tags.length > MAX_VISIBLE_TAGS);
 const navigationTags = computed<string[]>(() => {
-  const tags = props.tags.slice(0, MAX_VISIBLE_TAGS).map(item => item.tag);
+  const tags = props.tags.slice(0, MAX_VISIBLE_PUBLIC_CHANNEL_TAGS).map(item => item.tag);
   if (props.activeTag && !tags.includes(props.activeTag)) {
     tags.push(props.activeTag);
   }
   return tags;
 });
-
-function closeDialog(): void {
-  dialogOpen.value = false;
-}
 
 function selectTag(tag: string): void {
   if (tag === props.activeTag) return;
@@ -61,70 +53,43 @@ function keepActiveTagVisible(): void {
 onMounted(keepActiveTagVisible);
 onUpdated(keepActiveTagVisible);
 onActivated(keepActiveTagVisible);
-onDeactivated(closeDialog);
 </script>
 
 <template>
-  <div v-if="visible" class="public-tag-bar">
-    <nav
-      ref="navigation"
-      class="public-tag-navigation"
-      :class="{ 'public-tag-navigation--start': align === 'start' }"
-      aria-label="当前频道标签"
-    >
-      <button
-        class="public-tag-navigation__item"
-        :class="{ 'public-tag-navigation__item--active': activeTag === '' }"
-        type="button"
-        :aria-current="activeTag === '' ? 'page' : undefined"
-        @click="selectTag('')"
-      >
-        全部
-      </button>
-      <button
-        v-for="tag in navigationTags"
-        :key="tag"
-        class="public-tag-navigation__item"
-        :class="{ 'public-tag-navigation__item--active': tag === activeTag }"
-        type="button"
-        :aria-current="tag === activeTag ? 'page' : undefined"
-        @click="selectTag(tag)"
-      >
-        {{ tag }}
-      </button>
-    </nav>
+  <nav
+    v-if="visible"
+    ref="navigation"
+    class="public-tag-navigation"
+    :class="{ 'public-tag-navigation--start': align === 'start' }"
+    aria-label="当前频道标签"
+  >
     <button
-      v-if="hasMoreTags"
-      class="public-tag-navigation__item public-tag-navigation__more"
+      class="public-tag-navigation__item"
+      :class="{ 'public-tag-navigation__item--active': activeTag === '' }"
       type="button"
-      aria-haspopup="dialog"
-      :aria-expanded="dialogOpen"
-      @click="dialogOpen = true"
+      :aria-current="activeTag === '' ? 'page' : undefined"
+      @click="selectTag('')"
     >
-      全部标签
+      全部
     </button>
-    <PublicChannelTagsDialog
-      v-if="dialogOpen"
-      :tags="tags"
-      :active-tag="activeTag"
-      @select="selectTag"
-      @close="closeDialog"
-    />
-  </div>
+    <button
+      v-for="tag in navigationTags"
+      :key="tag"
+      class="public-tag-navigation__item"
+      :class="{ 'public-tag-navigation__item--active': tag === activeTag }"
+      type="button"
+      :aria-current="tag === activeTag ? 'page' : undefined"
+      @click="selectTag(tag)"
+    >
+      {{ tag }}
+    </button>
+  </nav>
 </template>
 
 <style scoped>
-.public-tag-bar {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 0.35rem;
-}
-
 .public-tag-navigation {
   display: flex;
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -155,10 +120,6 @@ onDeactivated(closeDialog);
   font-weight: 650;
 }
 
-.public-tag-navigation__more {
-  white-space: nowrap;
-}
-
 .public-tag-navigation__item:hover,
 .public-tag-navigation__item:focus-visible {
   background: var(--surface-muted);
@@ -178,7 +139,6 @@ onDeactivated(closeDialog);
 }
 
 @media (min-width: 800px) {
-  .public-tag-bar,
   .public-tag-navigation {
     gap: 0.45rem;
   }
