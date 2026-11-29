@@ -214,7 +214,9 @@ function handleCardClick(event: MouseEvent): void {
 
     <ArticleRichBody
       v-else-if="display === 'full' && anchored"
+      :key="entry.id"
       :document="entry.richBody"
+      :title="entry.title"
       class="article-card__body"
     />
     <RichArticleRenderer
@@ -468,6 +470,10 @@ function handleCardClick(event: MouseEvent): void {
   font-size: clamp(1.75rem, 5vw, 2.35rem);
   font-weight: 800;
   line-height: 1.3;
+}
+
+.article-card__body {
+  --article-toc-pill-bottom: max(18px, env(safe-area-inset-bottom), calc(var(--article-scroll-bottom) + 0.75rem));
 }
 
 .article-card__summary,

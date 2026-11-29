@@ -245,8 +245,10 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
 
 <style scoped>
 .detail-overlay {
+  --detail-overlay-height: min(880px, calc(100dvh - 48px));
+
   width: min(1440px, calc(100vw - 48px));
-  height: min(880px, calc(100dvh - 48px));
+  height: var(--detail-overlay-height);
   max-width: none;
   max-height: none;
   margin: auto;
@@ -263,7 +265,7 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
 }
 
 .detail-overlay--rich {
-  width: min(960px, calc(100vw - 48px));
+  width: min(1140px, calc(100vw - 48px));
 }
 
 .detail-overlay::backdrop {
@@ -286,6 +288,10 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
   transition:
     opacity 220ms ease,
     transform 220ms var(--ease-card);
+}
+
+.detail-overlay--rich .detail-overlay__panel {
+  contain: layout;
 }
 
 .detail-overlay--closing::backdrop {
@@ -365,8 +371,9 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
 
 @media (max-width: 959px) {
   .detail-overlay {
+    --detail-overlay-height: 100dvh;
+
     width: 100vw;
-    height: 100dvh;
   }
 
   .detail-overlay__panel {

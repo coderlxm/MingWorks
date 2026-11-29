@@ -195,7 +195,10 @@ function handleInteractionsChange(summary: JournalInteractionSummary): void {
 }
 
 .feed--detail {
-  width: min(calc(100% - (var(--page-gutter) * 2)), 1100px);
+  --article-toc-top: 2rem;
+  --article-toc-max-height: calc(100dvh - 5rem);
+
+  width: min(calc(100% - (var(--page-gutter) * 2)), 1160px);
 }
 
 .feed__detail-heading {

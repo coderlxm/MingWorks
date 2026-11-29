@@ -183,7 +183,12 @@ function saveAccessSettings(settings: AccessSettingsInput): void {
         <img :src="cover.url" :alt="entry.title ?? ''">
       </figure>
 
-      <ArticleRichBody :document="entry.richBody" class="detail-content__rich-body" />
+      <ArticleRichBody
+        :key="entry.id"
+        :document="entry.richBody"
+        :title="entry.title"
+        class="detail-content__rich-body"
+      />
     </template>
 
     <template v-else>
@@ -408,6 +413,10 @@ function saveAccessSettings(settings: AccessSettingsInput): void {
 }
 
 .detail-content__rich-body {
+  --article-toc-top: 4rem;
+  --article-toc-max-height: calc(var(--detail-overlay-height) - 7rem);
+  --article-toc-pill-bottom: max(18px, env(safe-area-inset-bottom));
+
   margin-top: 24px;
 }
 
@@ -541,6 +550,12 @@ function saveAccessSettings(settings: AccessSettingsInput): void {
       max(40px, calc(env(safe-area-inset-bottom) + 28px))
       max(20px, env(safe-area-inset-left));
     overflow: visible;
+  }
+
+  .detail-content--rich {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .detail-content--with-stage {

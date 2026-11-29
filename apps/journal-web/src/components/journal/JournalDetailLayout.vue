@@ -162,7 +162,7 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
 }
 
 .detail-layout--rich {
-  width: min(960px, 100%);
+  width: min(1140px, 100%);
 }
 
 .detail-layout__content {
@@ -188,8 +188,7 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
 @media (max-width: 959px) {
   .detail-layout,
   .detail-layout--with-stage,
-  .detail-layout--single,
-  .detail-layout--rich {
+  .detail-layout--single {
     display: flex;
     width: 100%;
     height: 100%;
@@ -208,6 +207,17 @@ function forwardPinned(entry: JournalEntry, pinned: boolean): void {
     height: auto;
     flex: 0 0 auto;
     overflow: visible;
+  }
+
+  .detail-layout--rich {
+    display: grid;
+    overflow: hidden;
+  }
+
+  .detail-layout--rich .detail-layout__content {
+    display: grid;
+    height: 100%;
+    overflow: hidden;
   }
 }
 
