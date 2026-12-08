@@ -33,6 +33,7 @@ import {
   fetchEventSetsByEntrants,
 } from './index.js';
 import type { Telegraf } from 'telegraf';
+import { getDb } from '../../reminders/db.js';
 import { config } from '../../config/index.js';
 import {
   buildStartggInterestPromptButtons,
@@ -103,7 +104,7 @@ async function loadFeaturedEntrants(
     throw new Error(`start.gg event has no featured seed phase: ${slug}`);
   }
 
-  const seeds = await fetchPhaseSeeds(seedPhase.phaseId);
+  const seeds = await fetchPhaseSeeds(seedPhase.phaseId, { maxSeedNum: seedCount });
   const entrants = seeds
     .filter((seed): seed is { seedNum: number; entrant: { id: number; name: string } } =>
       seed.entrant !== null && seed.seedNum <= seedCount)
@@ -117,7 +118,7 @@ async function loadFeaturedEntrants(
     throw new Error(`start.gg featured seed phase has no entrants: ${slug}`);
   }
 
-  const sets = await fetchEventSetsByEntrants(slug, entrants.map((entrant) => entrant.entrantId));
+  const { sets } = await fetchEventSetsByEntrants(slug, entrants.map((entrant) => entrant.entrantId));
   return {
     phaseId: seedPhase.phaseId,
     entrants,
@@ -131,10 +132,12 @@ function saveFeaturedEntrants(
   eventRowId: number,
   sync: Awaited<ReturnType<typeof loadFeaturedEntrants>>,
 ): void {
-  replaceEventFeaturedEntrants(eventRowId, sync.phaseId, sync.entrants);
-  for (const setId of sync.completedSetIds) {
-    markStartggEventPushedSet(eventRowId, setId);
-  }
+  getDb().transaction(() => {
+    replaceEventFeaturedEntrants(eventRowId, sync.phaseId, sync.entrants);
+    for (const setId of sync.completedSetIds) {
+      markStartggEventPushedSet(eventRowId, setId);
+    }
+  })();
 }
 
 export async function syncFeaturedEntrantsForActiveEvents(): Promise<void> {

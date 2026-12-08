@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -25,6 +25,8 @@ const presetPlayersConfigSchema = z.object({
 export type StartggPresetPlayer = z.infer<typeof presetPlayerSchema>;
 export type StartggPresetPlayersConfig = z.infer<typeof presetPlayersConfigSchema>;
 
+let cached: { mtimeMs: number; size: number; config: StartggPresetPlayersConfig } | null = null;
+
 function parseJsonFile(path: string): unknown {
   if (!existsSync(path)) {
     throw new Error(`配置文件不存在：${path}`);
@@ -34,8 +36,15 @@ function parseJsonFile(path: string): unknown {
 }
 
 export function loadStartggPresetPlayersConfig(): StartggPresetPlayersConfig {
-  const parsed = parseJsonFile(STARTGG_PRESET_PLAYERS_PATH);
-  return presetPlayersConfigSchema.parse(parsed);
+  if (!existsSync(STARTGG_PRESET_PLAYERS_PATH)) {
+    throw new Error(`配置文件不存在：${STARTGG_PRESET_PLAYERS_PATH}`);
+  }
+  const { mtimeMs, size } = statSync(STARTGG_PRESET_PLAYERS_PATH);
+  if (!cached || cached.mtimeMs !== mtimeMs || cached.size !== size) {
+    const parsed = parseJsonFile(STARTGG_PRESET_PLAYERS_PATH);
+    cached = { mtimeMs, size, config: presetPlayersConfigSchema.parse(parsed) };
+  }
+  return structuredClone(cached.config);
 }
 
 export function writeStartggPresetPlayersConfig(config: StartggPresetPlayersConfig): void {
@@ -45,4 +54,5 @@ export function writeStartggPresetPlayersConfig(config: StartggPresetPlayersConf
     `${JSON.stringify(validated, null, 2)}\n`,
     'utf-8',
   );
+  cached = null;
 }

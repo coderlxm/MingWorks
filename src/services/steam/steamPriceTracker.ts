@@ -1,6 +1,6 @@
 import type { Telegraf } from 'telegraf';
 import { config } from '../../config/index.js';
-import { fetchSteamPrice } from './steamPriceClient.js';
+import { fetchSteamPrice, fetchSteamPricesBatch } from './steamPriceClient.js';
 import * as repo from './steamPriceRepository.js';
 import { formatSteamPriceAlert } from '../../formatters/steamPriceFormatter.js';
 
@@ -85,10 +85,12 @@ export async function createSteamPriceWatch(
 
 export async function runSteamPriceWatchOnce(bot: Telegraf): Promise<{ checked: number; notified: number }> {
   const watches = repo.listSteamPriceWatches();
+  if (watches.length === 0) return { checked: 0, notified: 0 };
+  const prices = await fetchSteamPricesBatch(watches.map(watch => watch.app_id));
   let notified = 0;
 
   for (const watch of watches) {
-    const price = await fetchSteamPrice(watch.app_id);
+    const price = prices.get(watch.app_id)!;
 
     const previous = watch.final_price_minor;
     const current = price.finalPriceMinor;

@@ -1,9 +1,13 @@
 import { useEventListener, useIntervalFn } from '@vueuse/core';
 import { computed, onMounted, onUnmounted, shallowRef } from 'vue';
-import { z } from 'zod';
 import { showMessage } from '../utils/message';
 
-const versionSchema = z.object({ version: z.string().regex(/^[0-9a-f]{40}$/) });
+function parseVersion(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{40}$/.test(value)) {
+    throw new Error('版本号格式无效（应为 40 位小写十六进制字符串）');
+  }
+  return value;
+}
 
 export function useFrontendUpdate() {
   const currentVersion = import.meta.env.VITE_JOURNAL_WEB_VERSION;
@@ -24,14 +28,17 @@ export function useFrontendUpdate() {
     const controller = new AbortController();
     activeRequest = controller;
     try {
-      versionSchema.shape.version.parse(currentVersion);
+      parseVersion(currentVersion);
       const response = await fetch('/version.json', {
         cache: 'no-store',
         signal: controller.signal,
       });
       if (!response.ok) throw new Error(`版本查询失败（HTTP ${response.status}）`);
-      const body = versionSchema.parse(await response.json());
-      onlineVersion.value = body.version;
+      const body: unknown = await response.json();
+      if (typeof body !== 'object' || body === null || !('version' in body)) {
+        throw new Error('版本信息格式无效');
+      }
+      onlineVersion.value = parseVersion(body.version);
     } catch (error) {
       // Unmount cancels the request; all request/content failures stop detection visibly.
       if (controller.signal.aborted) return;

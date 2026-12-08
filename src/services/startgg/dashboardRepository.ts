@@ -52,14 +52,17 @@ export function saveDashboardSnapshot(rowId: number, snapshot: DashboardSnapshot
   db.transaction(() => {
     db.prepare('UPDATE startgg_dashboard_sets SET current_scope=0 WHERE watch_event_id=?').run(rowId);
     const insert = db.prepare(`INSERT INTO startgg_dashboard_sets(watch_event_id,set_id,payload_json,completed_at,current_scope) VALUES (?,?,?,?,1) ON CONFLICT(watch_event_id,set_id) DO UPDATE SET payload_json=excluded.payload_json,completed_at=excluded.completed_at,current_scope=1`);
-    const existingSet = db.prepare('SELECT payload_json FROM startgg_dashboard_sets WHERE watch_event_id=? AND set_id=?');
+    const existingRows = db.prepare('SELECT set_id, payload_json FROM startgg_dashboard_sets WHERE watch_event_id = ?').all(rowId) as Array<{ set_id: number; payload_json: string }>;
+    const existingSets = new Map(existingRows.map(row => [row.set_id, row.payload_json]));
     for (const set of sets) {
-      const previous = existingSet.get(rowId, set.setId) as { payload_json: string } | undefined;
-      if (previous) {
-        const old = JSON.parse(previous.payload_json) as DashboardSet;
+      const previous = existingSets.get(set.setId);
+      if (previous !== undefined) {
+        const old = JSON.parse(previous) as DashboardSet;
         set.sources = [...new Set([...old.sources, ...set.sources])];
       }
-      insert.run(rowId, set.setId, JSON.stringify(set), set.completedAt);
+      const payload = JSON.stringify(set);
+      insert.run(rowId, set.setId, payload, set.completedAt);
+      existingSets.set(set.setId, payload);
     }
     db.prepare(`INSERT INTO startgg_dashboard_event_state(watch_event_id,snapshot_json,snapshot_at) VALUES (?,?,?) ON CONFLICT(watch_event_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,snapshot_at=excluded.snapshot_at`).run(rowId, JSON.stringify(snapshot), new Date().toISOString());
     markDashboardSuccess(String(rowId), full);
@@ -74,29 +77,42 @@ export function readRecentDashboardSets(): DashboardSet[] {
   const rows = getDb().prepare('SELECT payload_json FROM startgg_dashboard_sets WHERE completed_at IS NOT NULL ORDER BY completed_at DESC,set_id DESC LIMIT 20').all() as Array<{ payload_json: string }>;
   return rows.map(row => JSON.parse(row.payload_json) as DashboardSet);
 }
-export function dashboardEvent(row: StartggWatchEvent) {
-  const snapshot = readDashboardSnapshot(row.id);
+export interface DashboardEventContext {
+  snapshot?: ReturnType<typeof readDashboardSnapshot>;
+  liveSets?: DashboardSet[];
+  players?: DashboardPlayer[];
+}
+export function dashboardEvent(row: StartggWatchEvent, context?: DashboardEventContext) {
+  const snapshot = context?.snapshot !== undefined ? context.snapshot : readDashboardSnapshot(row.id);
   return { eventId: row.event_id, eventSlug: row.event_slug, eventName: row.event_display_name ?? row.event_name,
     tournamentName: row.tournament_name, videogameName: row.videogame_name, active: row.active === 1,
     eventState: snapshot?.snapshot.eventState ?? row.event_state,
     interest: row.videogame_id !== null && isStartggVideogameFollowed(row.videogame_id) ? 'follow' : hasStartggEventInterestOverride(row.event_slug) ? 'event' : 'none',
-    snapshotAt: snapshot?.snapshotAt ?? null, ...readDashboardSync(String(row.id)), liveCount: row.active === 1 ? readDashboardSets(row.id, true).length : 0 };
+    snapshotAt: snapshot?.snapshotAt ?? null, ...readDashboardSync(String(row.id)), liveCount: row.active === 1 ? (context?.liveSets ?? readDashboardSets(row.id, true)).length : 0 };
 }
-export function dashboardPlayers(rowId?: number): DashboardPlayer[] {
-  const presetIds = new Set(loadStartggPresetPlayersConfig().players.map(player => player.player_id));
-  return listEnabledStartggWatchPlayers().map(player => {
-    const snapshot = rowId === undefined ? null : findStartggWatchSnapshot(player.id, rowId);
-    return { id: player.id, playerId: player.player_id, playerName: player.player_name, entrantId: null,
+export function dashboardPlayers(rowId?: number, enabledPlayers?: DashboardPlayer[]): DashboardPlayer[] {
+  if (enabledPlayers === undefined) {
+    const presetIds = new Set(loadStartggPresetPlayersConfig().players.map(player => player.player_id));
+    enabledPlayers = listEnabledStartggWatchPlayers().map(player => ({
+      id: player.id, playerId: player.player_id, playerName: player.player_name, entrantId: null,
+      status: null, placement: null, placementIsFinal: false, lastSetScoreText: null,
+      lastSetRoundLabel: null, capturedAt: null, isPreset: presetIds.has(player.player_id),
+    }));
+  }
+  if (rowId === undefined) return enabledPlayers;
+  return enabledPlayers.map(player => {
+    const snapshot = findStartggWatchSnapshot(player.id, rowId);
+    return { ...player,
       status: snapshot?.status ?? null, placement: snapshot?.placement ?? null, placementIsFinal: false,
       lastSetScoreText: snapshot?.last_set_score_text ?? null, lastSetRoundLabel: snapshot?.last_set_round_label ?? null,
-      capturedAt: snapshot?.captured_at ?? null, isPreset: presetIds.has(player.player_id) };
+      capturedAt: snapshot?.captured_at ?? null };
   });
 }
-export function dashboardEventPlayers(rowId: number, active = true): DashboardPlayer[] {
-  const snapshot = readDashboardSnapshot(rowId);
-  if (!snapshot) return dashboardPlayers(rowId);
+export function dashboardEventPlayers(rowId: number, active = true, context?: DashboardEventContext): DashboardPlayer[] {
+  const snapshot = context?.snapshot !== undefined ? context.snapshot : readDashboardSnapshot(rowId);
+  if (!snapshot) return dashboardPlayers(rowId, context?.players);
   if (!active) return snapshot.snapshot.players;
-  const enabledPlayers = dashboardPlayers();
+  const enabledPlayers = context?.players ?? dashboardPlayers();
   const enabledIds = new Set(enabledPlayers.map(player => player.id));
   const snapshotPlayers = snapshot.snapshot.players.filter(player => enabledIds.has(player.id));
   const knownIds = new Set(snapshotPlayers.map(player => player.id));

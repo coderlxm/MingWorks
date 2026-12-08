@@ -106,7 +106,6 @@ function preserveAssetRatio(asset: DisplayAsset): { aspectRatio: string } | unde
           :src="asset.url"
           :preview-src="asset.previewUrl!"
           fit="cover"
-          :preload-video="asset.sourceKind !== 'drive'"
           :duration="asset.duration"
           @open="emit('open')"
         />

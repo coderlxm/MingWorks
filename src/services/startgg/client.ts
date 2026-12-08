@@ -31,6 +31,7 @@ import {
   USER_PLAYER_QUERY,
   EVENT_BASIC_QUERY,
   PLAYER_RECENT_SETS_QUERY,
+  PLAYER_RECENT_SET_NODE_FIELDS,
   TOURNAMENT_CANDIDATES_QUERY,
   TOURNAMENT_IDENTITY_EVENT_FIELDS,
   TOURNAMENT_IDENTITY_PARTICIPANT_FIELDS,
@@ -49,7 +50,24 @@ const PLAYER_RECENT_SETS_PER_PAGE = 100;
 const TOURNAMENT_CANDIDATES_PER_PAGE = 200;
 const TOURNAMENT_IDENTITY_BATCH_SIZE = 20;
 const TOURNAMENT_IDENTITY_PARTICIPANTS_PER_PAGE = 10;
-const startggRequestLimit = pLimit(1);
+const startggRequestLimit = pLimit(3);
+const STARTGG_RATE_WINDOW_MS = 60_000;
+const STARTGG_RATE_WINDOW_REQUESTS = 75;
+const startggRequestTimes: number[] = [];
+
+async function waitForStartggRequestSlot(): Promise<void> {
+  while (true) {
+    const now = Date.now();
+    while (startggRequestTimes.length > 0 && startggRequestTimes[0]! <= now - STARTGG_RATE_WINDOW_MS) {
+      startggRequestTimes.shift();
+    }
+    if (startggRequestTimes.length < STARTGG_RATE_WINDOW_REQUESTS) {
+      startggRequestTimes.push(now);
+      return;
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, startggRequestTimes[0]! + STARTGG_RATE_WINDOW_MS - now));
+  }
+}
 
 const startggClient = new GraphQLClient(STARTGG_GRAPHQL_ENDPOINT, {
   requestMiddleware: (request) => {
@@ -62,11 +80,14 @@ export async function queryStartgg<TData>(query: string, variables: Record<strin
   if (!config.startggApiToken) {
     throw new Error('STARTGG_API_TOKEN is not set.');
   }
-  return startggRequestLimit(() => startggClient.request<TData, Record<string, unknown>>({
-    document: query,
-    variables,
-    signal: AbortSignal.timeout(STARTGG_REQUEST_TIMEOUT_MS),
-  }));
+  return startggRequestLimit(async () => {
+    await waitForStartggRequestSlot();
+    return startggClient.request<TData, Record<string, unknown>>({
+      document: query,
+      variables,
+      signal: AbortSignal.timeout(STARTGG_REQUEST_TIMEOUT_MS),
+    });
+  });
 }
 
 export function describeStartggError(error: unknown): string {
@@ -84,26 +105,42 @@ function normalizeTotalPages(totalPages: number | null | undefined): number {
   return totalPages;
 }
 
+async function collectPages<TPage>(
+  firstPage: TPage,
+  getTotalPages: (page: TPage) => number | null | undefined,
+  fetchPage: (page: number) => Promise<TPage>,
+): Promise<TPage[]> {
+  const pages = [firstPage];
+  let totalPages = normalizeTotalPages(getTotalPages(firstPage));
+  while (pages.length < totalPages) {
+    const nextPage = pages.length + 1;
+    const batch = await Promise.all(Array.from(
+      { length: totalPages - pages.length },
+      (_, index) => fetchPage(nextPage + index),
+    ));
+    pages.push(...batch);
+    totalPages = Math.max(totalPages, ...batch.map(page => normalizeTotalPages(getTotalPages(page))));
+  }
+  return pages;
+}
+
 async function fetchAllPages<TNode>(
   query: string,
   variables: (page: number, perPage: number) => Record<string, unknown>,
   extractPageData: (data: unknown) => { totalPages: number | null | undefined; nodes: TNode[] } | null,
   perPage: number,
 ): Promise<TNode[]> {
-  const nodes: TNode[] = [];
-  let page = 1;
-  let totalPages = 1;
-  while (page <= totalPages) {
+  const fetchPage = async (page: number) => {
     const data = await queryStartgg<unknown>(query, variables(page, perPage));
     const pageData = extractPageData(data);
     if (!pageData) {
       throw new Error(`start.gg: failed to extract page data for query`);
     }
-    nodes.push(...pageData.nodes);
-    totalPages = normalizeTotalPages(pageData.totalPages);
-    page += 1;
-  }
-  return nodes;
+    return pageData;
+  };
+  const firstPage = await fetchPage(1);
+  const pages = await collectPages(firstPage, page => page.totalPages, fetchPage);
+  return pages.flatMap(page => page.nodes);
 }
 
 export async function fetchEventHeader(slug: string): Promise<EventTrackingHeaderResponse['event']> {
@@ -116,8 +153,20 @@ export async function fetchEventFinalPhaseMeta(slug: string): Promise<EventFinal
   return data.event;
 }
 
-export function fetchPhaseSeeds(phaseId: number): Promise<NonNullable<PhaseSeedsResponse['phase']>['seeds']['nodes']> {
-  return fetchAllPages(
+export async function fetchEventState(slug: string): Promise<string | null> {
+  const data = await queryStartgg<{ event: { state: string } | null }>(
+    'query EventState($slug: String!) { event(slug: $slug) { state } }',
+    { slug },
+  );
+  return data.event?.state ?? null;
+}
+
+export async function fetchPhaseSeeds(
+  phaseId: number,
+  options?: { maxSeedNum?: number },
+): Promise<NonNullable<PhaseSeedsResponse['phase']>['seeds']['nodes']> {
+  const maxSeedNum = options?.maxSeedNum;
+  if (maxSeedNum === undefined) return fetchAllPages(
     PHASE_SEEDS_QUERY,
     (page, perPage) => ({ phaseId, page, perPage }),
     (data: PhaseSeedsResponse) => {
@@ -126,17 +175,30 @@ export function fetchPhaseSeeds(phaseId: number): Promise<NonNullable<PhaseSeeds
     },
     50,
   );
+
+  const nodes: NonNullable<PhaseSeedsResponse['phase']>['seeds']['nodes'] = [];
+  const coveredSeedNums = new Set<number>();
+  let totalPages = 1;
+  for (let page = 1; page <= totalPages; page += 1) {
+    const data = await queryStartgg<PhaseSeedsResponse>(PHASE_SEEDS_QUERY, { phaseId, page, perPage: 50 });
+    if (!data.phase) throw new Error('start.gg: failed to extract page data for query');
+    nodes.push(...data.phase.seeds.nodes);
+    for (const seed of data.phase.seeds.nodes) {
+      if (Number.isInteger(seed.seedNum) && seed.seedNum >= 1 && seed.seedNum <= maxSeedNum) {
+        coveredSeedNums.add(seed.seedNum);
+      }
+    }
+    if (coveredSeedNums.size === maxSeedNum) break;
+    totalPages = normalizeTotalPages(data.phase.seeds.pageInfo?.totalPages);
+  }
+  return nodes;
 }
 
 export async function fetchPhaseTracking(phaseId: number): Promise<{
   eventState: string;
   sets: TrackedSetNode[];
 }> {
-  const sets: TrackedSetNode[] = [];
-  let page = 1;
-  let totalPages = 1;
-  let eventState = '';
-  while (page <= totalPages) {
+  const fetchPage = async (page: number) => {
     const data = await queryStartgg<PhaseSetsResponse>(PHASE_SETS_QUERY, {
       phaseId,
       page,
@@ -145,12 +207,11 @@ export async function fetchPhaseTracking(phaseId: number): Promise<{
     if (!data.phase) {
       throw new Error(`start.gg phase not found: ${phaseId}`);
     }
-    eventState = data.phase.event.state;
-    sets.push(...data.phase.sets.nodes);
-    totalPages = normalizeTotalPages(data.phase.sets.pageInfo?.totalPages);
-    page += 1;
-  }
-  return { eventState, sets };
+    return data.phase;
+  };
+  const firstPage = await fetchPage(1);
+  const pages = await collectPages(firstPage, page => page.sets.pageInfo?.totalPages, fetchPage);
+  return { eventState: pages[pages.length - 1]!.event.state, sets: pages.flatMap(page => page.sets.nodes) };
 }
 
 export function fetchEventSetsPages(slug: string): Promise<TrackedSetNode[]> {
@@ -210,16 +271,17 @@ export async function fetchEntrantStandings(entrantIds: number[]): Promise<Track
     : []);
 }
 
-export function fetchEventSetsByEntrants(slug: string, entrantIds: number[]): Promise<TrackedSetNode[]> {
-  return fetchAllPages(
-    EVENT_SETS_BY_ENTRANTS_QUERY,
-    (page, perPage) => ({ slug, entrantIds, page, perPage }),
-    (data: EventSetsByEntrantsResponse) => {
-      if (!data.event) return null;
-      return { totalPages: data.event.sets.pageInfo?.totalPages, nodes: data.event.sets.nodes };
-    },
-    TRACKING_SETS_PER_PAGE,
-  );
+export async function fetchEventSetsByEntrants(slug: string, entrantIds: number[]): Promise<{ eventState: string; sets: TrackedSetNode[] }> {
+  const fetchPage = async (page: number) => {
+    const data = await queryStartgg<EventSetsByEntrantsResponse>(EVENT_SETS_BY_ENTRANTS_QUERY, {
+      slug, entrantIds, page, perPage: TRACKING_SETS_PER_PAGE,
+    });
+    if (!data.event) throw new Error('start.gg: failed to extract page data for query');
+    return data.event;
+  };
+  const firstPage = await fetchPage(1);
+  const pages = await collectPages(firstPage, page => page.sets.pageInfo?.totalPages, fetchPage);
+  return { eventState: pages[pages.length - 1]!.state, sets: pages.flatMap(page => page.sets.nodes) };
 }
 
 export function fetchEventEntrantsDetailed(slug: string): Promise<EventEntrantsResponse['event']['entrants']['nodes']> {
@@ -254,6 +316,47 @@ export async function fetchPlayerRecentSets(playerId: number, updatedAfter: numb
     },
     PLAYER_RECENT_SETS_PER_PAGE,
   );
+}
+
+export async function fetchPlayersRecentSets(playerIds: number[], updatedAfter: number): Promise<Map<number, PlayerRecentSetNode[]>> {
+  const batches = splitIntoBatches([...new Set(playerIds)], 8);
+  const results = await Promise.all(batches.map(async (batch) => {
+    const declarations = batch.flatMap((_, index) => [`$playerId${index}: ID!`, `$playerIds${index}: [ID!]!`]);
+    const fields = batch.map((_, index) => `
+      player${index}: player(id: $playerId${index}) {
+        id
+        sets(page: 1, perPage: 25, filters: { playerIds: $playerIds${index}, updatedAfter: $updatedAfter }) {
+          pageInfo { totalPages }
+          nodes { ${PLAYER_RECENT_SET_NODE_FIELDS} }
+        }
+      }
+    `).join('');
+    const variables: Record<string, unknown> = { updatedAfter };
+    batch.forEach((playerId, index) => {
+      variables[`playerId${index}`] = playerId;
+      variables[`playerIds${index}`] = [playerId];
+    });
+    const data = await queryStartgg<Record<string, PlayerRecentSetsResponse['player']>>(
+      `query PlayersRecentSets(${[...declarations, '$updatedAfter: Timestamp'].join(', ')}) {${fields}}`,
+      variables,
+    );
+    const firstPages = batch.map((playerId, index) => {
+      const player = data[`player${index}`];
+      if (!player) throw new Error('start.gg: failed to extract page data for query');
+      return { playerId, sets: player.sets };
+    });
+    return Promise.all(firstPages.map(async ({ playerId, sets }) => {
+      const pages = await collectPages(sets, page => page.pageInfo?.totalPages, async (page) => {
+        const data = await queryStartgg<PlayerRecentSetsResponse>(PLAYER_RECENT_SETS_QUERY, {
+          playerId, playerIds: [playerId], updatedAfter, page, perPage: 25,
+        });
+        if (!data.player) throw new Error('start.gg: failed to extract page data for query');
+        return data.player.sets;
+      });
+      return [playerId, pages.flatMap(page => page.nodes)] as [number, PlayerRecentSetNode[]];
+    }));
+  }));
+  return new Map(results.flat());
 }
 
 export function fetchTournamentCandidates(

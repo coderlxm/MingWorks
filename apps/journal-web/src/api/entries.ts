@@ -16,6 +16,8 @@ import type {
 } from '../types';
 import { requestJson, requestWithoutResponse, requestMutationWithTimeout, jsonRequest, withVisitorId } from './client';
 
+const pendingPublicFeeds = new Map<string, Promise<PublicJournalFeed>>();
+
 function appendFilterParams(params: URLSearchParams, filters: FeedFilters): void {
   if (filters.visibility !== 'all') params.set('visibility', filters.visibility);
   if (filters.query) params.set('query', filters.query);
@@ -31,15 +33,28 @@ export function fetchPublicFeed(options: {
   tag?: string;
   visitorId?: string | null;
 }): Promise<PublicJournalFeed> {
+  const key = !options.cursor && !options.tag
+    ? `${options.channel}\0${options.visitorId ?? ''}`
+    : null;
+  if (key !== null) {
+    const pending = pendingPublicFeeds.get(key);
+    if (pending) return pending;
+  }
   const params = new URLSearchParams();
   params.set('channel', options.channel);
   if (options.cursor) params.set('cursor', options.cursor);
   if (options.tag) params.set('tag', options.tag);
   const query = params.size ? `?${params.toString()}` : '';
-  return requestJson<PublicJournalFeed>(
+  const request = requestJson<PublicJournalFeed>(
     `/api/feed${query}`,
     withVisitorId({}, options.visitorId),
   );
+  if (key === null) return request;
+  const pending = request.finally(() => {
+    pendingPublicFeeds.delete(key);
+  });
+  pendingPublicFeeds.set(key, pending);
+  return pending;
 }
 
 export function fetchPublicChannelTags(channel: JournalChannel): Promise<PublicChannelTagsResponse> {

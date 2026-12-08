@@ -54,17 +54,34 @@ function filterRange(filters: AnalyticsFilters, from: number, to: number): Query
 }
 
 export class AnalyticsRepository {
-  constructor(private readonly database: Database.Database) {}
+  private readonly recordPageviewStatement: Database.Statement;
+  private readonly recordActivityStatement: Database.Statement;
+  private readonly recordEventStatement: Database.Statement;
 
-  recordPageview(input: AnalyticsPageviewRecord): void {
-    this.database.prepare(`
+  constructor(private readonly database: Database.Database) {
+    this.recordPageviewStatement = database.prepare(`
       INSERT INTO journal_analytics_pageviews (
         id, visitor_hash, session_hash, path, referrer,
         utm_source, utm_medium, utm_campaign, browser, system, device,
         created_at, last_seen_at, active_ms
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       ON CONFLICT(id) DO NOTHING
-    `).run(
+    `);
+    this.recordActivityStatement = database.prepare(`
+      UPDATE journal_analytics_pageviews
+      SET active_ms = MAX(active_ms, MIN(?, MAX(0, ? - created_at))),
+        last_seen_at = MAX(last_seen_at, ?)
+      WHERE id = ? AND visitor_hash = ?
+    `);
+    this.recordEventStatement = database.prepare(`
+      INSERT INTO journal_analytics_events (pageview_id, name, target, created_at)
+      SELECT id, ?, ?, ? FROM journal_analytics_pageviews
+      WHERE id = ? AND visitor_hash = ?
+    `);
+  }
+
+  recordPageview(input: AnalyticsPageviewRecord): void {
+    this.recordPageviewStatement.run(
       input.id, input.visitorHash, input.sessionHash, input.path, input.referrer,
       input.utmSource, input.utmMedium, input.utmCampaign,
       input.browser, input.system, input.device, input.now, input.now,
@@ -72,12 +89,7 @@ export class AnalyticsRepository {
   }
 
   recordActivity(id: string, visitorHash: string, activeMs: number, now: number): boolean {
-    return this.database.prepare(`
-      UPDATE journal_analytics_pageviews
-      SET active_ms = MAX(active_ms, MIN(?, MAX(0, ? - created_at))),
-        last_seen_at = MAX(last_seen_at, ?)
-      WHERE id = ? AND visitor_hash = ?
-    `).run(activeMs, now, now, id, visitorHash).changes > 0;
+    return this.recordActivityStatement.run(activeMs, now, now, id, visitorHash).changes > 0;
   }
 
   recordEvent(input: {
@@ -87,11 +99,7 @@ export class AnalyticsRepository {
     target: string;
     now: number;
   }): boolean {
-    return this.database.prepare(`
-      INSERT INTO journal_analytics_events (pageview_id, name, target, created_at)
-      SELECT id, ?, ?, ? FROM journal_analytics_pageviews
-      WHERE id = ? AND visitor_hash = ?
-    `).run(input.name, input.target, input.now, input.pageviewId, input.visitorHash).changes > 0;
+    return this.recordEventStatement.run(input.name, input.target, input.now, input.pageviewId, input.visitorHash).changes > 0;
   }
 
   overview(filters: AnalyticsFilters, now = Date.now()): AnalyticsOverview {

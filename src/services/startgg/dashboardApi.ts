@@ -4,7 +4,7 @@ import type { Telegraf } from 'telegraf';
 import { z } from 'zod';
 import { listStartggWatchEvents } from './startggRepository.js';
 import { getStartggPollingRuntimeStatus } from '../../scheduled/jobs.js';
-import { dashboardEvent, dashboardFollowing, dashboardEventPlayers, dashboardSeeds, findDashboardEvent, readDashboardSets, readRecentDashboardSets, readDashboardSnapshot, readDashboardSync, markDashboardError } from './dashboardRepository.js';
+import { dashboardEvent, dashboardFollowing, dashboardPlayers, dashboardEventPlayers, dashboardSeeds, findDashboardEvent, readDashboardSets, readRecentDashboardSets, readDashboardSnapshot, readDashboardSync, markDashboardError, type DashboardEventContext } from './dashboardRepository.js';
 import { dismissDiscoveredStartggEvent, addStartggDashboardPlayer, removeStartggDashboardPlayer, applyStartggInterest, discoverStartggDashboard, pauseStartggDashboard, resolveStartggDashboardPlayers, setStartggDashboardSeeds, startStartggDashboardEvent, syncStartggDashboard, type ResolvedDashboardPlayer } from './control.js';
 import { queueStartggTask, getStartggTaskQueueStatus } from './taskQueue.js';
 import { startggPushPublicKey, saveStartggPushSubscription, deleteStartggPushSubscription, sendStartggWebPush } from './webPush.js';
@@ -82,9 +82,14 @@ export async function startStartggDashboardApi(bot: Telegraf): Promise<void> {
   api.get('/api/startgg/board', async () => {
     const rows = listStartggWatchEvents();
     const following = dashboardFollowing();
-    return { servedAt: new Date().toISOString(), events: rows.map(dashboardEvent),
-      players: rows.filter(row => row.active === 1 && row.event_id !== null).flatMap(row => dashboardEventPlayers(row.id).map(player => ({ ...player, eventId: row.event_id!, eventName: row.event_display_name ?? row.event_name }))),
-      liveSets: rows.filter(row => row.active === 1).flatMap(row => readDashboardSets(row.id, true)),
+    const contexts = new Map<number, DashboardEventContext>(rows.map(row => [row.id, {
+      snapshot: readDashboardSnapshot(row.id),
+      liveSets: row.active === 1 ? readDashboardSets(row.id, true) : [],
+      players: following.players,
+    }]));
+    return { servedAt: new Date().toISOString(), events: rows.map(row => dashboardEvent(row, contexts.get(row.id))),
+      players: rows.filter(row => row.active === 1 && row.event_id !== null).flatMap(row => dashboardEventPlayers(row.id, true, contexts.get(row.id)).map(player => ({ ...player, eventId: row.event_id!, eventName: row.event_display_name ?? row.event_name }))),
+      liveSets: rows.filter(row => row.active === 1).flatMap(row => contexts.get(row.id)!.liveSets!),
       recentSets: readRecentDashboardSets(),
       pendingCount: following.pending.length, runtime: { ...getStartggPollingRuntimeStatus(), ...readDashboardSync('global'), ...getStartggTaskQueueStatus() }, operation: currentOperation };
   });
@@ -92,10 +97,15 @@ export async function startStartggDashboardApi(bot: Telegraf): Promise<void> {
     const row = findDashboardEvent(z.coerce.number().int().positive().parse(request.params.eventId));
     if (!row) return reply.code(404).send({ error: '项目记录不存在或已清空。' });
     const snapshot = readDashboardSnapshot(row.id);
-    return { servedAt: new Date().toISOString(), event: dashboardEvent(row),
-      players: dashboardEventPlayers(row.id, row.active === 1),
+    const liveSets = readDashboardSets(row.id, true);
+    const context: DashboardEventContext = {
+      snapshot, liveSets,
+      players: !snapshot || row.active === 1 ? dashboardPlayers() : undefined,
+    };
+    return { servedAt: new Date().toISOString(), event: dashboardEvent(row, context),
+      players: dashboardEventPlayers(row.id, row.active === 1, context),
       seeds: snapshot?.snapshot.seeds ?? dashboardSeeds(row.id), finalPhase: snapshot?.snapshot.finalPhase ?? null,
-      liveSets: readDashboardSets(row.id, true), recentSets: readDashboardSets(row.id).filter(set => set.completedAt !== null).slice(0, 20) };
+      liveSets, recentSets: readDashboardSets(row.id).filter(set => set.completedAt !== null).slice(0, 20) };
   });
   api.get<{ Params: { eventId: string } }>('/api/startgg/events/:eventId/sets', async (request, reply) => {
     const row = findDashboardEvent(z.coerce.number().int().positive().parse(request.params.eventId));

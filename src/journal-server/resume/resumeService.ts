@@ -14,7 +14,9 @@ import type {
 import { accessPasswordMatches, hashAccessPassword, type JournalAuth } from '../auth.js';
 import type {
   JournalRepository,
+  JournalResumeMetadata,
   JournalResumeRecord,
+  JournalResumeRenderRecord,
 } from '../data/repository.js';
 import type { JournalResumePreviewService } from './resumePreview.js';
 
@@ -63,7 +65,7 @@ export class JournalResumeService {
   ) {}
 
   resolveContent(request: FastifyRequest): JournalPublicResume | null {
-    const record = this.repository.getResumeOrNull();
+    const record = this.repository.getResumeRenderOrNull();
     if (!record) return null;
     if (
       record.accessMode === 'protected'
@@ -72,11 +74,11 @@ export class JournalResumeService {
     ) {
       return { kind: 'locked', accessMode: 'protected' };
     }
-    if (!this.authorize(request)) return null;
+    if (!this.isAuthorized(request, record)) return null;
     return this.contentFor(record);
   }
 
-  contentFor(record: JournalResumeRecord): JournalPublicResume {
+  contentFor(record: JournalResumeRenderRecord): JournalPublicResume {
     if (record.format === 'markdown') {
       if (record.renderedHtml === null) {
         throw new Error('Stored Markdown resume is missing rendered HTML.');
@@ -118,25 +120,26 @@ export class JournalResumeService {
     pageNumber: number,
     theme: 'light' | 'dark',
   ): Buffer | null {
-    const record = this.authorize(request);
-    if (!record || record.format !== 'pdf') return null;
-    const page = this.repository.getResumePreviewPageOrNull(pageNumber);
-    if (!page) return null;
-    return theme === 'dark' ? page.contentDarkWebp : page.contentLightWebp;
+    const record = this.repository.getResumeMetadataOrNull();
+    if (!record || !this.isAuthorized(request, record) || record.format !== 'pdf') return null;
+    return this.repository.getResumePreviewPageThemeOrNull(pageNumber, theme);
   }
 
   authorize(request: FastifyRequest): JournalResumeRecord | null {
-    const record = this.repository.getResumeOrNull();
-    if (!record) return null;
-    if (this.auth.isAdmin(request)) return record;
-    if (record.accessMode === 'public') return record;
-    if (record.accessMode === 'private') return null;
-    if (this.hasAccessCookie(request, record)) return record;
-    return null;
+    const record = this.repository.getResumeMetadataOrNull();
+    if (!record || !this.isAuthorized(request, record)) return null;
+    return this.repository.getResumeOrNull();
+  }
+
+  private isAuthorized(request: FastifyRequest, record: JournalResumeMetadata): boolean {
+    if (this.auth.isAdmin(request)) return true;
+    if (record.accessMode === 'public') return true;
+    if (record.accessMode === 'private') return false;
+    return this.hasAccessCookie(request, record);
   }
 
   publicSummary(): JournalResumeSummary | null {
-    const record = this.repository.getResumeOrNull();
+    const record = this.repository.getResumeMetadataOrNull();
     if (!record) return null;
     if (record.accessMode !== 'protected' && record.accessMode !== 'public') return null;
     return {
@@ -149,7 +152,7 @@ export class JournalResumeService {
   }
 
   adminSummary(): JournalAdminResumeSummary | null {
-    const record = this.repository.getResumeOrNull();
+    const record = this.repository.getResumeMetadataOrNull();
     return record ? this.toAdminSummary(record) : null;
   }
 
@@ -157,8 +160,8 @@ export class JournalResumeService {
     this.repository.deleteResume();
   }
 
-  unlock(request: FastifyRequest, reply: FastifyReply, password: string): JournalResumeRecord {
-    const record = this.repository.getResumeOrNull();
+  unlock(request: FastifyRequest, reply: FastifyReply, password: string): JournalResumeRenderRecord {
+    const record = this.repository.getResumeRenderOrNull();
     if (!record || record.accessMode !== 'protected' || !record.accessPasswordHash) {
       throw new JournalResumeNotFoundError('这份简历当前不可访问。');
     }
@@ -172,8 +175,8 @@ export class JournalResumeService {
   exchangeShareToken(
     reply: FastifyReply,
     token: string,
-  ): JournalResumeRecord | null {
-    const record = this.repository.getResumeOrNull();
+  ): JournalResumeRenderRecord | null {
+    const record = this.repository.getResumeRenderOrNull();
     const link = this.repository.getResumeShareLinkOrNull();
     if (
       !record
@@ -196,7 +199,7 @@ export class JournalResumeService {
     buffer: Buffer;
     originalName: string;
     mimeType: string;
-  }): Promise<JournalResumeRecord> {
+  }): Promise<JournalResumeMetadata> {
     const format = this.detectFormat(input);
     if (format === 'pdf') {
       await this.assertPdfBytes(input.buffer);
@@ -222,7 +225,7 @@ export class JournalResumeService {
     summary: JournalAdminResumeSummary;
     shareUrl: string | null;
   } {
-    const existing = this.repository.getResumeOrNull();
+    const existing = this.repository.getResumeMetadataOrNull();
     if (!existing) throw new JournalResumeNotFoundError('简历尚未上传。');
     let accessPasswordHash: string | null = null;
     let token: string | null = null;
@@ -255,7 +258,7 @@ export class JournalResumeService {
     };
   }
 
-  private toAdminSummary(record: JournalResumeRecord): JournalAdminResumeSummary {
+  private toAdminSummary(record: JournalResumeMetadata): JournalAdminResumeSummary {
     const link = this.repository.getResumeShareLinkOrNull();
     return {
       format: record.format,
@@ -322,7 +325,7 @@ export class JournalResumeService {
     return html;
   }
 
-  private hasAccessCookie(request: FastifyRequest, record: JournalResumeRecord): boolean {
+  private hasAccessCookie(request: FastifyRequest, record: JournalResumeMetadata): boolean {
     const signedValue = request.cookies[resumeAccessCookieName];
     if (!signedValue) return false;
     const unsigned = request.unsignCookie(signedValue);
@@ -345,7 +348,7 @@ export class JournalResumeService {
 
   private setAccessCookie(
     reply: FastifyReply,
-    record: JournalResumeRecord,
+    record: JournalResumeMetadata,
     expiresAt: string | null,
     maxAge?: number,
   ): void {

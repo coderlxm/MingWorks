@@ -1,20 +1,21 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, shallowRef, watch } from 'vue';
 import JournalLoading from '../ui/JournalLoading.vue';
 import type { JournalEntry, JournalPlainChannel } from '../../types';
 import { formatStructuredValue } from '../../utils/formatters';
 import { resolveJournalMediaType } from '../../utils/journalMedia';
 import { stripJournalTags } from '../../utils/journalText';
 import { resolveTextPosterTemplate } from '../../utils/textPosterTemplate';
-import CardActionMenu from './CardActionMenu.vue';
 import CardDateSpine from './CardDateSpine.vue';
 import JournalTextPoster from './JournalTextPoster.vue';
 import MediaGallery from './MediaGallery.vue';
-import PublishedTimeDialog from './PublishedTimeDialog.vue';
-import AccessSettingsDialog from './AccessSettingsDialog.vue';
 import type { AccessSettingsInput } from './accessSettings';
 import CardStatusIndicator from './CardStatusIndicator.vue';
 import EntryInteractionSummary from '../interaction/EntryInteractionSummary.vue';
+
+const CardActionMenu = defineAsyncComponent(() => import('./CardActionMenu.vue'));
+const PublishedTimeDialog = defineAsyncComponent(() => import('./PublishedTimeDialog.vue'));
+const AccessSettingsDialog = defineAsyncComponent(() => import('./AccessSettingsDialog.vue'));
 
 const props = withDefaults(defineProps<{
   entry: JournalEntry;

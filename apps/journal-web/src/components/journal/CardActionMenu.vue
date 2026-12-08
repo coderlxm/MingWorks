@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MoreFilled } from '@element-plus/icons-vue';
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import 'element-plus/es/components/dropdown/style/css';
 import { computed, shallowRef, watch } from 'vue';
 import JournalLoading from '../ui/JournalLoading.vue';
 import { plainJournalChannels } from '../../journalChannels';

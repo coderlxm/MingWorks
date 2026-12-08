@@ -6,6 +6,7 @@ import {
   journalResumeUnlockRequestSchema,
 } from '../../shared/journalProtocol.js';
 import type { JournalAuth } from '../auth.js';
+import type { JournalResumeRenderRecord } from '../data/repository.js';
 import {
   JournalResumeInputError,
   JournalResumeNotFoundError,
@@ -80,7 +81,7 @@ export async function registerResumeRoutes(
     config: { rateLimit: { max: 5, timeWindow: 60_000 } },
   }, async (request, reply) => {
     const { password } = journalResumeUnlockRequestSchema.parse(request.body);
-    let record;
+    let record: JournalResumeRenderRecord;
     try {
       record = resumeService.unlock(request, reply, password);
     } catch (error) {

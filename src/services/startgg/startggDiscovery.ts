@@ -1,6 +1,6 @@
 import type { StartggWatchPlayer } from './startggRepository.js';
 import {
-  fetchPlayerRecentSets,
+  fetchPlayersRecentSets,
   fetchTournamentCandidateIdentities,
   fetchTournamentCandidates,
 } from './client.js';
@@ -135,8 +135,9 @@ export async function discoverStartggActiveEventsForPlayers(
   }
 
   const updatedAfter = nowTimestamp - STARTGG_GO_SET_LOOKBACK_SECONDS;
+  const recentSets = await fetchPlayersRecentSets(players.map(player => player.player_id), updatedAfter);
   for (const player of players) {
-    const sets = await fetchPlayerRecentSets(player.player_id, updatedAfter);
+    const sets = recentSets.get(player.player_id)!;
     for (const set of sets) {
       const event = set.event;
       if (!event) {

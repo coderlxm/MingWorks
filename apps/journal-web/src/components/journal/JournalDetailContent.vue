@@ -11,13 +11,13 @@ import type {
   JournalPlainChannel,
 } from '../../types';
 import { formatEntryTime, formatStructuredValue } from '../../utils/formatters';
-import CardActionMenu from './CardActionMenu.vue';
 import MediaGallery from './MediaGallery.vue';
-import PublishedTimeDialog from './PublishedTimeDialog.vue';
-import AccessSettingsDialog from './AccessSettingsDialog.vue';
 import type { AccessSettingsInput } from './accessSettings';
 import JournalInteractions from '../interaction/JournalInteractions.vue';
 
+const CardActionMenu = defineAsyncComponent(() => import('./CardActionMenu.vue'));
+const PublishedTimeDialog = defineAsyncComponent(() => import('./PublishedTimeDialog.vue'));
+const AccessSettingsDialog = defineAsyncComponent(() => import('./AccessSettingsDialog.vue'));
 const ArticleRichBody = defineAsyncComponent(() => import('../article/ArticleRichBody.vue'));
 
 const props = withDefaults(defineProps<{

@@ -132,7 +132,13 @@ function excerptFor(contentText: string, keywords: string[]): string {
 }
 
 export class JournalKnowledgeRepository {
-  constructor(private readonly database: Database.Database) {}
+  private readonly existingEntryIdsStatement: Database.Statement<[string], { id: number }>;
+
+  constructor(private readonly database: Database.Database) {
+    this.existingEntryIdsStatement = database.prepare<[string], { id: number }>(`
+      SELECT id FROM journal_entries WHERE id IN (SELECT value FROM json_each(?))
+    `);
+  }
 
   createSession(): JournalAiSessionSummary {
     const now = new Date().toISOString();
@@ -160,7 +166,7 @@ export class JournalKnowledgeRepository {
     ).all(id) as AiMessageRow[];
     return {
       session: this.toSessionSummary(row),
-      messages: messages.map((message) => this.toMessage(message)),
+      messages: this.toMessages(messages),
     };
   }
 
@@ -247,7 +253,7 @@ export class JournalKnowledgeRepository {
        WHERE m.session_id = ? AND m.position < ? AND m.status = 'completed'
        ORDER BY m.position DESC, m.id DESC LIMIT ?`,
     ).all(sessionId, beforePosition, limit) as AiMessageRow[];
-    return rows.reverse().map((row) => this.toMessage(row));
+    return this.toMessages(rows.reverse());
   }
 
   searchEntries(input: KnowledgeSearchInput): KnowledgeSearchPage {
@@ -394,16 +400,23 @@ export class JournalKnowledgeRepository {
   }
 
   private toMessage(row: AiMessageRow): JournalAiMessage {
-    const sources = messageSourcesSchema.parse(JSON.parse(row.sources_json));
-    return {
+    return this.toMessages([row])[0]!;
+  }
+
+  private toMessages(rows: AiMessageRow[]): JournalAiMessage[] {
+    const sourcesByMessage = rows.map(row => messageSourcesSchema.parse(JSON.parse(row.sources_json)));
+    const entryIds = [...new Set(sourcesByMessage.flatMap(sources => sources.map(source => source.entryId)))];
+    const existingIds = new Set(entryIds.length === 0 ? [] : this.existingEntryIdsStatement
+      .all(JSON.stringify(entryIds)).map(row => row.id));
+    return rows.map((row, index) => ({
       id: row.id,
       sessionId: row.session_id,
       position: row.position,
       role: row.role,
       content: row.content,
-      sources: sources.map((source) => ({
+      sources: sourcesByMessage[index]!.map(source => ({
         ...source,
-        deleted: this.entryExists(source.entryId) === false,
+        deleted: !existingIds.has(source.entryId),
       })),
       status: row.status,
       error: row.error,
@@ -411,14 +424,7 @@ export class JournalKnowledgeRepository {
       articleTitle: row.article_title,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-    };
-  }
-
-  private entryExists(id: number): boolean {
-    const row = this.database.prepare(
-      'SELECT 1 AS ok FROM journal_entries WHERE id = ?',
-    ).get(id) as { ok: number } | undefined;
-    return row !== undefined;
+    }));
   }
 
   private likePattern(value: string): string {

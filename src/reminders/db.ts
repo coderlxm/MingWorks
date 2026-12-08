@@ -244,6 +244,8 @@ export function getDb(): Database.Database {
       );
       CREATE INDEX IF NOT EXISTS idx_startgg_pushed_sets_player_event
       ON startgg_pushed_sets(watch_player_id, watch_event_id);
+      CREATE INDEX IF NOT EXISTS idx_startgg_pushed_sets_event_set
+      ON startgg_pushed_sets(watch_event_id, set_id);
 
       CREATE TABLE IF NOT EXISTS startgg_event_pushed_sets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -311,6 +313,10 @@ export function getDb(): Database.Database {
         current_scope INTEGER NOT NULL,
         PRIMARY KEY (watch_event_id, set_id)
       );
+      CREATE INDEX IF NOT EXISTS idx_startgg_dashboard_sets_completed
+      ON startgg_dashboard_sets(completed_at DESC, set_id DESC);
+      CREATE INDEX IF NOT EXISTS idx_startgg_dashboard_sets_event_scope
+      ON startgg_dashboard_sets(watch_event_id, current_scope, completed_at DESC, set_id DESC);
       CREATE TABLE IF NOT EXISTS startgg_dashboard_sync_state (
         scope TEXT PRIMARY KEY,
         last_attempt_at TEXT,

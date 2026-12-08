@@ -13,30 +13,28 @@ const props = withDefaults(defineProps<{
 
 const state = shallowRef<'loading' | 'loaded' | 'error'>('loading');
 const previewReady = shallowRef(false);
-const originalReady = shallowRef(false);
+const previewVisible = shallowRef(true);
 
 watch([() => props.src, () => props.previewSrc], () => {
   state.value = 'loading';
   previewReady.value = false;
-  originalReady.value = false;
+  previewVisible.value = true;
 });
-
-function revealWhenReady(): void {
-  if (previewReady.value && originalReady.value) state.value = 'loaded';
-}
 
 function markPreviewReady(): void {
   previewReady.value = true;
-  revealWhenReady();
 }
 
 function markOriginalReady(): void {
-  originalReady.value = true;
-  revealWhenReady();
+  state.value = 'loaded';
+  if (!previewReady.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    previewVisible.value = false;
+  }
 }
 
 function exposeImageError(): void {
   state.value = 'error';
+  previewVisible.value = false;
 }
 </script>
 
@@ -47,13 +45,15 @@ function exposeImageError(): void {
     :aria-busy="state === 'loading'"
   >
     <img
+      v-if="previewVisible"
       class="progressive-image__preview"
       :src="previewSrc"
       alt=""
       aria-hidden="true"
-      loading="eager"
+      :loading="loading"
       draggable="false"
       @load="markPreviewReady"
+      @animationend="previewVisible = false"
     >
     <img
       class="progressive-image__original"

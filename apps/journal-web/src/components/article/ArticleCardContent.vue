@@ -5,13 +5,14 @@ import JournalLoading from '../ui/JournalLoading.vue';
 import JournalProgressiveImage from '../ui/JournalProgressiveImage.vue';
 import type { JournalEntry } from '../../types';
 import { resolveJournalCardImageSource } from '../../utils/journalMedia';
-import AccessSettingsDialog from '../journal/AccessSettingsDialog.vue';
 import type { AccessSettingsInput } from '../journal/accessSettings';
-import CardActionMenu from '../journal/CardActionMenu.vue';
 import CardDateSpine from '../journal/CardDateSpine.vue';
-import PublishedTimeDialog from '../journal/PublishedTimeDialog.vue';
 import CardStatusIndicator from '../journal/CardStatusIndicator.vue';
 import EntryInteractionSummary from '../interaction/EntryInteractionSummary.vue';
+
+const CardActionMenu = defineAsyncComponent(() => import('../journal/CardActionMenu.vue'));
+const PublishedTimeDialog = defineAsyncComponent(() => import('../journal/PublishedTimeDialog.vue'));
+const AccessSettingsDialog = defineAsyncComponent(() => import('../journal/AccessSettingsDialog.vue'));
 const ArticleRichBody = defineAsyncComponent(() => import('./ArticleRichBody.vue'));
 const RichArticleRenderer = defineAsyncComponent(() => import('./RichArticleRenderer.vue'));
 

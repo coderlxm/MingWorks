@@ -1,13 +1,14 @@
 <script setup lang="ts" name="AppHeader">
-import { computed, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { JournalEntry, JournalHolidayId, SiteProfile } from '../../types';
 import { showMessage } from '../../utils/message';
 import { useProfileStories } from '../../composables/useProfileStories';
 import PublicSearchBar from '../discovery/PublicSearchBar.vue';
-import ProfileStoryViewer from '../story/ProfileStoryViewer.vue';
 import ThemeModeControl from '../ui/ThemeModeControl.vue';
 import HolidayBannerBackdrop from './HolidayBannerBackdrop.vue';
+
+const ProfileStoryViewer = defineAsyncComponent(() => import('../story/ProfileStoryViewer.vue'));
 
 const props = defineProps<{
   profile: SiteProfile | null;

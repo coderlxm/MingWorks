@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from 'vue';
-import { acquireJournalVideo, releaseJournalVideo } from '../../utils/journalVideoPlayerPool';
+import { computed, shallowRef } from 'vue';
 import { formatMediaDuration } from '../../utils/formatters';
 
 const props = withDefaults(defineProps<{
   src: string;
   previewSrc: string;
   fit?: 'cover' | 'contain';
-  preloadVideo?: boolean;
   duration?: number | null;
 }>(), {
   fit: 'cover',
-  preloadVideo: true,
 });
 
 const emit = defineEmits<{
@@ -19,33 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const state = shallowRef<'loading' | 'ready' | 'error'>('loading');
-const root = useTemplateRef<HTMLElement>('root');
 const durationLabel = computed(() => formatMediaDuration(props.duration));
-let observer: IntersectionObserver | null = null;
-let acquired = false;
-
-onMounted(() => {
-  if (!props.preloadVideo) return;
-  observer = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-
-    acquireJournalVideo(props.src);
-    acquired = true;
-    observer?.disconnect();
-  }, {
-    rootMargin: '240px 0px',
-    threshold: 0,
-  });
-  observer.observe(root.value!);
-});
-
-onBeforeUnmount(() => {
-  observer?.disconnect();
-  if (acquired) {
-    releaseJournalVideo(props.src);
-    acquired = false;
-  }
-});
 
 function markPreviewReady(): void {
   state.value = 'ready';
@@ -58,7 +29,6 @@ function exposePreviewError(): void {
 
 <template>
   <span
-    ref="root"
     class="progressive-video"
     :class="[`progressive-video--${fit}`, `progressive-video--${state}`]"
     :aria-busy="state === 'loading'"
@@ -74,7 +44,7 @@ function exposePreviewError(): void {
         :src="previewSrc"
         alt=""
         aria-hidden="true"
-        loading="eager"
+        loading="lazy"
         draggable="false"
         @load="markPreviewReady"
         @error="exposePreviewError"

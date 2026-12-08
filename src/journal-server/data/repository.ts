@@ -34,7 +34,6 @@ import type {
 } from '../../shared/journalProtocol.js';
 import {
   journalChannelTagsSchema,
-  journalRichDocumentSchema,
   journalSiteContactItemsSchema,
 } from '../../shared/journalProtocol.js';
 import type {
@@ -212,6 +211,8 @@ export interface JournalSiteProfileRecord {
   updatedAt: string;
 }
 
+export type JournalSiteProfileMetadata = Omit<JournalSiteProfileRecord, 'avatarWebp'>;
+
 export interface JournalResumeRecord {
   format: JournalResumeFormat;
   originalName: string;
@@ -224,6 +225,10 @@ export interface JournalResumeRecord {
   revision: number;
   updatedAt: string;
 }
+
+export type JournalResumeMetadata = Omit<JournalResumeRecord, 'content' | 'renderedHtml'>;
+
+export type JournalResumeRenderRecord = Omit<JournalResumeRecord, 'content'>;
 
 export interface JournalResumeShareLinkRecord {
   tokenHash: string;
@@ -261,6 +266,19 @@ interface SiteProfileRow {
   channel_tags_json: string;
   about_intro: string;
   contact_items_json: string;
+  updated_at: string;
+}
+
+type SiteProfileMetadataRow = Omit<SiteProfileRow, 'avatar_webp'>;
+
+interface ResumeMetadataRow {
+  format: JournalResumeFormat;
+  original_name: string;
+  access_mode: JournalResumeAccessMode;
+  access_password_hash: string | null;
+  access_grant_id: string;
+  access_revision: number;
+  revision: number;
   updated_at: string;
 }
 
@@ -563,13 +581,470 @@ function toDiscoveryEntrySummary(
 export class JournalRepository {
   private readonly ownerCommentName = '小明同学';
 
-  constructor(private readonly database: Database.Database) {}
+  private readonly statements: {
+    findBySource: Database.Statement;
+    listArticleDrafts: Database.Statement;
+    aiMessageArticleId: Database.Statement;
+    getExistingAssetRelativeDir: Database.Statement;
+    countDriveVideoLinks: Database.Statement;
+    listWebDraftAssets: Database.Statement;
+    listPublishedWebEntryAssets: Database.Statement;
+    getArticleForEditing: Database.Statement;
+    listInlineAssets: Database.Statement;
+    findCover: Database.Statement;
+    findWebAsset: Database.Statement;
+    getPublicCommentRows: Database.Statement;
+    getAdminCommentRows: Database.Statement;
+    getCommentRow: Database.Statement;
+    getCommentContext: Database.Statement;
+    interactionSummary: Database.Statement;
+    viewerReaction: Database.Statement;
+    listPublicChannelTags: Database.Statement;
+    searchDiscovery: Database.Statement;
+    getDiscoveryArchiveOverview: Database.Statement;
+    listOnThisDay: Database.Statement;
+    getAssetAccess: Database.Statement;
+    listImageAssetsMissingPreview: Database.Statement;
+    listAnimatedAssetsMissingPoster: Database.Statement;
+    listVideoAssetsMissingPreview: Database.Statement;
+    findContributionLinkByTokenHash: Database.Statement;
+    getActiveContributionLink: Database.Statement;
+    contributionLinkById: Database.Statement;
+    listContributions: Database.Statement;
+    batchContributionAssets: Database.Statement;
+    findContributionStoredAsset: Database.Statement;
+    getSiteProfileOrNull: Database.Statement;
+    getSiteProfileMetadataOrNull: Database.Statement;
+    getSiteAvatarWebpOrNull: Database.Statement;
+    getResumeMetadataOrNull: Database.Statement;
+    getResumeRenderOrNull: Database.Statement;
+    getResumeOrNull: Database.Statement;
+    getResumeShareLinkOrNull: Database.Statement;
+    listResumePreviewPageMetadata: Database.Statement;
+    hasCompleteResumePreviewPages: Database.Statement;
+    getResumePreviewPageOrNull: Database.Statement;
+    resumePreviewLight: Database.Statement;
+    resumePreviewDark: Database.Statement;
+    findRowById: Database.Statement;
+    findRowByPublicId: Database.Statement;
+    representativeRow: Database.Statement;
+    webAttachmentKinds: Database.Statement;
+    mediaGroupEntries: Database.Statement;
+    batchEntryAssets: Database.Statement;
+    batchMediaGroupAssets: Database.Statement;
+    batchReactionCounts: Database.Statement;
+    batchCommentCounts: Database.Statement;
+    batchViewerReactions: Database.Statement;
+    entryAssets: Database.Statement;
+    mediaGroupAssets: Database.Statement;
+    findContributionRow: Database.Statement;
+    getContributionDetailById: Database.Statement;
+    contributionAssetsFor: Database.Statement;
+  };
+
+  constructor(private readonly database: Database.Database) {
+    this.statements = {
+      findBySource: database.prepare(`
+        SELECT * FROM journal_entries
+        WHERE chat_id = ? AND source_message_id = ?
+      `),
+      listArticleDrafts: database.prepare("SELECT * FROM journal_entries WHERE source_kind = 'web' AND body_format = 'rich' AND publication_status = 'draft' ORDER BY updated_at DESC"),
+      aiMessageArticleId: database.prepare('SELECT article_id FROM journal_ai_messages WHERE id = ?'),
+      getExistingAssetRelativeDir: database.prepare(`
+        SELECT COALESCE(relative_path, preview_relative_path) AS effective_path
+        FROM journal_assets WHERE entry_id = ? ORDER BY sort_order, id LIMIT 1
+      `),
+      countDriveVideoLinks: database.prepare(`
+        SELECT drive_file_id, COUNT(DISTINCT entry_id) AS cnt
+        FROM journal_assets WHERE drive_file_id IN (SELECT value FROM json_each(?))
+        GROUP BY drive_file_id
+      `),
+      listWebDraftAssets: database.prepare(`
+        SELECT a.id, a.relative_path, a.preview_relative_path, a.poster_relative_path
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        WHERE e.id = ?
+          AND e.source_kind = 'web'
+          AND e.body_format = 'plain'
+          AND e.publication_status = 'draft'
+          AND a.source_kind IN ('web', 'drive')
+          AND a.role = 'attachment'
+        ORDER BY a.sort_order, a.id
+      `),
+      listPublishedWebEntryAssets: database.prepare(`
+        SELECT a.id, a.relative_path, a.preview_relative_path, a.poster_relative_path
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        WHERE e.id = ? AND e.source_kind = 'web' AND e.body_format = 'plain'
+          AND e.publication_status = 'published'
+          AND a.source_kind IN ('web', 'drive') AND a.role = 'attachment'
+        ORDER BY a.sort_order, a.id
+      `),
+      getArticleForEditing: database.prepare(`
+        SELECT * FROM journal_entries
+        WHERE id = ? AND source_kind = 'web' AND body_format = 'rich'
+      `),
+      listInlineAssets: database.prepare(`
+        SELECT id, relative_path, preview_relative_path, poster_relative_path
+        FROM journal_assets
+        WHERE entry_id = ? AND source_kind = 'web' AND role = 'inline'
+        ORDER BY sort_order, id
+      `),
+      findCover: database.prepare(`
+        SELECT id, relative_path, preview_relative_path, poster_relative_path
+        FROM journal_assets
+        WHERE entry_id = ? AND source_kind = 'web' AND role = 'cover'
+      `),
+      findWebAsset: database.prepare(`
+        SELECT a.*
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        WHERE a.id = ?
+          AND a.entry_id = ?
+          AND a.source_kind = 'web'
+          AND e.source_kind = 'web'
+          AND e.body_format = 'rich'
+      `),
+      getPublicCommentRows: database.prepare(`
+        SELECT * FROM journal_entry_comments
+        WHERE entry_id = ?
+          AND status = 'published'
+          AND (
+            parent_id IS NULL
+            OR parent_id IN (
+              SELECT id FROM journal_entry_comments
+              WHERE entry_id = ? AND status = 'published' AND parent_id IS NULL
+            )
+          )
+        ORDER BY created_at ASC, id ASC
+      `),
+      getAdminCommentRows: database.prepare(`
+        SELECT * FROM journal_entry_comments
+        WHERE entry_id = ?
+        ORDER BY created_at ASC, id ASC
+      `),
+      getCommentRow: database.prepare('SELECT * FROM journal_entry_comments WHERE id = ?'),
+      getCommentContext: database.prepare(`
+        SELECT entry_id, parent_id, author_role, status
+        FROM journal_entry_comments
+        WHERE id = ?
+      `),
+      interactionSummary: database.prepare(`
+        SELECT
+          (
+            SELECT COUNT(*) FROM journal_entry_reactions
+            WHERE entry_id = ?
+          ) AS reaction_count,
+          (
+            SELECT COUNT(*) FROM journal_entry_comments c
+            WHERE c.entry_id = ?
+              AND c.status = 'published'
+              AND (
+                c.parent_id IS NULL
+                OR EXISTS (
+                  SELECT 1 FROM journal_entry_comments p
+                  WHERE p.id = c.parent_id AND p.status = 'published'
+                )
+              )
+          ) AS comment_count
+      `),
+      viewerReaction: database.prepare(`
+        SELECT 1 FROM journal_entry_reactions
+        WHERE entry_id = ? AND client_hash = ?
+        LIMIT 1
+      `),
+      listPublicChannelTags: database.prepare(`
+        SELECT e.tags_json, e.source_created_at
+        FROM journal_entries e
+        WHERE ${this.groupRepresentativeCondition('e')}
+          AND e.publication_status = 'published'
+          AND e.visibility = 'public'
+          AND e.channel = ?
+      `),
+      searchDiscovery: database.prepare(`
+        SELECT e.* FROM journal_entries e
+        WHERE ${this.groupRepresentativeCondition('e')}
+          AND e.publication_status = 'published'
+          AND e.visibility IN ('public', 'protected')
+      `),
+      getDiscoveryArchiveOverview: database.prepare(`
+        SELECT
+          strftime('%Y', e.source_created_at, '+8 hours') AS year,
+          strftime('%m', e.source_created_at, '+8 hours') AS month,
+          COUNT(*) AS count
+        FROM journal_entries e
+        WHERE ${this.groupRepresentativeCondition('e')}
+          AND e.publication_status = 'published'
+          AND e.visibility IN ('public', 'protected')
+        GROUP BY year, month
+        ORDER BY year DESC, month DESC
+      `),
+      listOnThisDay: database.prepare(`
+        SELECT e.* FROM journal_entries e
+        WHERE strftime('%m-%d', e.source_created_at, '+8 hours') = ?
+          AND strftime('%Y', e.source_created_at, '+8 hours') < ?
+          AND e.publication_status = 'published'
+          AND ${this.groupRepresentativeCondition('e')}
+        ORDER BY e.source_created_at DESC, e.id DESC
+      `),
+      getAssetAccess: database.prepare(`
+        SELECT
+          a.id, a.source_kind, a.drive_file_id, a.drive_md5_checksum, a.kind, a.relative_path, a.preview_relative_path, a.poster_relative_path,
+          a.original_name, a.mime_type, a.byte_size,
+          representative.visibility,
+          representative.public_id,
+          representative.access_revision
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        JOIN journal_entries representative ON representative.id = CASE
+          WHEN e.media_group_id IS NULL THEN e.id
+          ELSE (
+            SELECT grouped.id
+            FROM journal_entries grouped
+            WHERE grouped.chat_id = e.chat_id
+              AND grouped.media_group_id = e.media_group_id
+            ORDER BY grouped.source_message_id, grouped.id
+            LIMIT 1
+          )
+        END
+        WHERE a.id = ?
+      `),
+      listImageAssetsMissingPreview: database.prepare(`
+        SELECT id, relative_path
+        FROM journal_assets
+        WHERE preview_relative_path IS NULL
+          AND (
+            kind = 'photo'
+            OR (kind IN ('sticker', 'animation') AND mime_type LIKE 'image/%')
+          )
+          AND relative_path IS NOT NULL
+        ORDER BY id
+      `),
+      listAnimatedAssetsMissingPoster: database.prepare(`
+        SELECT id, relative_path
+        FROM journal_assets
+        WHERE poster_relative_path IS NULL
+          AND kind = 'animation'
+          AND mime_type LIKE 'image/%'
+          AND relative_path IS NOT NULL
+        ORDER BY id
+      `),
+      listVideoAssetsMissingPreview: database.prepare(`
+        SELECT id, relative_path
+        FROM journal_assets
+        WHERE preview_relative_path IS NULL
+          AND (
+            kind IN ('video', 'video_note')
+            OR (
+              kind = 'animation'
+              AND (mime_type IS NULL OR mime_type NOT LIKE 'image/%')
+            )
+            OR (kind = 'sticker' AND mime_type LIKE 'video/%')
+          )
+          AND relative_path IS NOT NULL
+        ORDER BY id
+      `),
+      findContributionLinkByTokenHash: database.prepare(`
+        SELECT id, token_hash, expires_at, revoked_at, created_at
+        FROM journal_contribution_links
+        WHERE token_hash = ?
+      `),
+      getActiveContributionLink: database.prepare(`
+        SELECT id, token_hash, expires_at, revoked_at, created_at
+        FROM journal_contribution_links
+        WHERE revoked_at IS NULL
+          AND (expires_at IS NULL OR expires_at > ?)
+        ORDER BY id DESC
+        LIMIT 1
+      `),
+      contributionLinkById: database.prepare(`
+        SELECT id, token_hash, expires_at, revoked_at, created_at
+        FROM journal_contribution_links
+        WHERE id = ?
+      `),
+      listContributions: database.prepare(`
+        SELECT *
+        FROM journal_contributions
+        ORDER BY submitted_at DESC, id DESC
+      `),
+      batchContributionAssets: database.prepare(`
+        SELECT * FROM journal_contribution_assets
+        WHERE contribution_id IN (SELECT value FROM json_each(?))
+        ORDER BY contribution_id, sort_order, id
+      `),
+      findContributionStoredAsset: database.prepare(`
+        SELECT a.*
+        FROM journal_contribution_assets a
+        JOIN journal_contributions c ON c.id = a.contribution_id
+        WHERE c.public_id = ? AND a.id = ?
+      `),
+      getSiteProfileOrNull: database.prepare(`
+        SELECT bio, avatar_webp, avatar_revision, weather_enabled, channel_tags_json,
+               about_intro, contact_items_json, updated_at
+        FROM journal_site_profile
+        WHERE id = 1
+      `),
+      getSiteProfileMetadataOrNull: database.prepare(`
+        SELECT bio, avatar_revision, weather_enabled, channel_tags_json,
+               about_intro, contact_items_json, updated_at
+        FROM journal_site_profile
+        WHERE id = 1
+      `),
+      getSiteAvatarWebpOrNull: database.prepare(`
+        SELECT avatar_webp FROM journal_site_profile WHERE id = 1
+      `),
+      getResumeMetadataOrNull: database.prepare(`
+        SELECT format, original_name, access_mode, access_password_hash,
+               access_grant_id, access_revision, revision, updated_at
+        FROM journal_site_resume
+        WHERE id = 1
+      `),
+      getResumeRenderOrNull: database.prepare(`
+        SELECT format, original_name, rendered_html, access_mode,
+               access_password_hash, access_grant_id, access_revision, revision, updated_at
+        FROM journal_site_resume
+        WHERE id = 1
+      `),
+      getResumeOrNull: database.prepare(`
+        SELECT format, original_name, content, rendered_html, access_mode,
+               access_password_hash, access_grant_id, access_revision, revision, updated_at
+        FROM journal_site_resume
+        WHERE id = 1
+      `),
+      getResumeShareLinkOrNull: database.prepare(`
+        SELECT token_hash, expires_at, created_at
+        FROM journal_resume_share_link
+        WHERE id = 1
+      `),
+      listResumePreviewPageMetadata: database.prepare(`
+        SELECT page_number, width, height
+        FROM journal_resume_preview_pages
+        ORDER BY page_number ASC
+      `),
+      hasCompleteResumePreviewPages: database.prepare(`
+        SELECT
+          COUNT(*) AS page_count,
+          COUNT(content_dark_webp) AS dark_page_count
+        FROM journal_resume_preview_pages
+      `),
+      getResumePreviewPageOrNull: database.prepare(`
+        SELECT page_number, content_webp, content_dark_webp, width, height
+        FROM journal_resume_preview_pages
+        WHERE page_number = ?
+      `),
+      resumePreviewLight: database.prepare(`
+        SELECT content_webp, (content_dark_webp IS NOT NULL) AS has_dark
+        FROM journal_resume_preview_pages
+        WHERE page_number = ?
+      `),
+      resumePreviewDark: database.prepare(`
+        SELECT content_dark_webp
+        FROM journal_resume_preview_pages
+        WHERE page_number = ?
+      `),
+      findRowById: database.prepare('SELECT * FROM journal_entries WHERE id = ?'),
+      findRowByPublicId: database.prepare('SELECT * FROM journal_entries WHERE public_id = ?'),
+      representativeRow: database.prepare(`
+        SELECT * FROM journal_entries
+        WHERE chat_id = ? AND media_group_id = ?
+        ORDER BY source_message_id, id
+        LIMIT 1
+      `),
+      webAttachmentKinds: database.prepare(`
+        SELECT a.id, a.kind
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        WHERE a.entry_id = ?
+          AND a.source_kind IN ('web', 'drive')
+          AND a.role = 'attachment'
+          AND e.source_kind = 'web'
+          AND e.body_format = 'plain'
+          AND e.publication_status = ?
+        ORDER BY a.sort_order, a.id
+      `),
+      mediaGroupEntries: database.prepare(`
+        SELECT * FROM journal_entries
+        WHERE chat_id = ? AND media_group_id = ?
+        ORDER BY source_message_id, id
+      `),
+      batchEntryAssets: database.prepare(`
+        SELECT entry_id, id, source_kind, role, kind, original_name, mime_type, byte_size,
+               relative_path, preview_relative_path, poster_relative_path, width, height, duration
+        FROM journal_assets
+        WHERE entry_id IN (SELECT value FROM json_each(?))
+        ORDER BY entry_id, sort_order, id
+      `),
+      batchMediaGroupAssets: database.prepare(`
+        SELECT e.chat_id, e.media_group_id, a.id, a.source_kind, a.role, a.kind,
+               a.original_name, a.mime_type, a.byte_size, a.relative_path,
+               a.preview_relative_path, a.poster_relative_path, a.width, a.height, a.duration
+        FROM json_each(?) requested_groups
+        JOIN journal_entries e
+          ON e.chat_id = json_extract(requested_groups.value, '$.chatId')
+          AND e.media_group_id = json_extract(requested_groups.value, '$.mediaGroupId')
+        JOIN journal_assets a ON a.entry_id = e.id
+        ORDER BY e.chat_id, e.media_group_id, e.source_message_id, a.sort_order, a.id
+      `),
+      batchReactionCounts: database.prepare(`
+        SELECT entry_id, COUNT(*) AS count FROM journal_entry_reactions
+        WHERE entry_id IN (SELECT value FROM json_each(?))
+        GROUP BY entry_id
+      `),
+      batchCommentCounts: database.prepare(`
+        SELECT c.entry_id, COUNT(*) AS count FROM journal_entry_comments c
+        WHERE c.entry_id IN (SELECT value FROM json_each(?))
+          AND c.status = 'published'
+          AND (
+            c.parent_id IS NULL
+            OR EXISTS (
+              SELECT 1 FROM journal_entry_comments p
+              WHERE p.id = c.parent_id AND p.status = 'published'
+            )
+          )
+        GROUP BY c.entry_id
+      `),
+      batchViewerReactions: database.prepare(`
+        SELECT entry_id FROM journal_entry_reactions
+        WHERE entry_id IN (SELECT value FROM json_each(?)) AND client_hash = ?
+      `),
+      entryAssets: database.prepare(`
+        SELECT id, source_kind, role, kind, original_name, mime_type, byte_size,
+               relative_path, preview_relative_path, poster_relative_path,
+               width, height, duration
+        FROM journal_assets
+        WHERE entry_id = ?
+        ORDER BY sort_order, id
+      `),
+      mediaGroupAssets: database.prepare(`
+        SELECT a.id, a.source_kind, a.role, a.kind, a.original_name, a.mime_type, a.byte_size,
+               a.relative_path, a.preview_relative_path, a.poster_relative_path,
+               a.width, a.height, a.duration
+        FROM journal_assets a
+        JOIN journal_entries e ON e.id = a.entry_id
+        WHERE e.chat_id = ? AND e.media_group_id = ?
+        ORDER BY e.source_message_id, a.sort_order, a.id
+      `),
+      findContributionRow: database.prepare(`
+        SELECT *
+        FROM journal_contributions
+        WHERE public_id = ?
+      `),
+      getContributionDetailById: database.prepare(`
+        SELECT *
+        FROM journal_contributions
+        WHERE id = ?
+      `),
+      contributionAssetsFor: database.prepare(`
+        SELECT *
+        FROM journal_contribution_assets
+        WHERE contribution_id = ?
+        ORDER BY sort_order, id
+      `),
+    };
+  }
 
   findBySource(chatId: string, sourceMessageId: number): JournalEntry | null {
-    const row = this.database.prepare(`
-      SELECT * FROM journal_entries
-      WHERE chat_id = ? AND source_message_id = ?
-    `).get(chatId, sourceMessageId) as EntryRow | undefined;
+    const row = this.statements.findBySource.get(chatId, sourceMessageId) as EntryRow | undefined;
     return row ? this.toEntry(row) : null;
   }
 
@@ -638,7 +1113,7 @@ export class JournalRepository {
   }
 
   listArticleDrafts(): JournalEntry[] {
-    return (this.database.prepare("SELECT * FROM journal_entries WHERE source_kind = 'web' AND body_format = 'rich' AND publication_status = 'draft' ORDER BY updated_at DESC").all() as EntryRow[]).map(row => this.toEntry(row));
+    return this.toEntries(this.statements.listArticleDrafts.all() as EntryRow[]);
   }
 
   findImageForCopy(assetId: number, sourceEntryIds: number[]): (AssetRow & { relative_path: string }) | null {
@@ -657,7 +1132,7 @@ export class JournalRepository {
   ): { entry: JournalEntry; created: boolean } {
     return this.database.transaction(() => {
       if (messageId !== undefined) {
-        const message = this.database.prepare('SELECT article_id FROM journal_ai_messages WHERE id = ?').get(messageId) as { article_id: number | null } | undefined;
+        const message = this.statements.aiMessageArticleId.get(messageId) as { article_id: number | null } | undefined;
         if (!message) throw new Error('AI message was not found.');
         if (message.article_id !== null) return { entry: this.getById(message.article_id), created: false };
       }
@@ -844,36 +1319,18 @@ export class JournalRepository {
   }
 
   getExistingAssetRelativeDir(entryId: number): string | undefined {
-    const row = this.database.prepare(`
-      SELECT COALESCE(relative_path, preview_relative_path) AS effective_path
-      FROM journal_assets WHERE entry_id = ? ORDER BY sort_order, id LIMIT 1
-    `).get(entryId) as { effective_path: string } | undefined;
+    const row = this.statements.getExistingAssetRelativeDir.get(entryId) as { effective_path: string } | undefined;
     return row === undefined ? undefined : path.posix.dirname(row.effective_path);
   }
 
   countDriveVideoLinks(fileIds: string[]): Map<string, number> {
     if (fileIds.length === 0) return new Map();
-    const rows = this.database.prepare(`
-      SELECT drive_file_id, COUNT(DISTINCT entry_id) AS cnt
-      FROM journal_assets WHERE drive_file_id IN (SELECT value FROM json_each(?))
-      GROUP BY drive_file_id
-    `).all(JSON.stringify(fileIds)) as Array<{ drive_file_id: string; cnt: number }>;
+    const rows = this.statements.countDriveVideoLinks.all(JSON.stringify(fileIds)) as Array<{ drive_file_id: string; cnt: number }>;
     return new Map(rows.map(row => [row.drive_file_id, row.cnt]));
   }
 
   listWebDraftAssets(id: number): WebDraftAssetRecord[] {
-    const rows = this.database.prepare(`
-      SELECT a.id, a.relative_path, a.preview_relative_path, a.poster_relative_path
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      WHERE e.id = ?
-        AND e.source_kind = 'web'
-        AND e.body_format = 'plain'
-        AND e.publication_status = 'draft'
-        AND a.source_kind IN ('web', 'drive')
-        AND a.role = 'attachment'
-      ORDER BY a.sort_order, a.id
-    `).all(id) as Array<{
+    const rows = this.statements.listWebDraftAssets.all(id) as Array<{
       id: number;
       relative_path: string | null;
       preview_relative_path: string;
@@ -888,15 +1345,7 @@ export class JournalRepository {
   }
 
   listPublishedWebEntryAssets(id: number): WebDraftAssetRecord[] {
-    const rows = this.database.prepare(`
-      SELECT a.id, a.relative_path, a.preview_relative_path, a.poster_relative_path
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      WHERE e.id = ? AND e.source_kind = 'web' AND e.body_format = 'plain'
-        AND e.publication_status = 'published'
-        AND a.source_kind IN ('web', 'drive') AND a.role = 'attachment'
-      ORDER BY a.sort_order, a.id
-    `).all(id) as Array<{
+    const rows = this.statements.listPublishedWebEntryAssets.all(id) as Array<{
       id: number;
       relative_path: string | null;
       preview_relative_path: string;
@@ -937,20 +1386,12 @@ export class JournalRepository {
   }
 
   getArticleForEditing(id: number): JournalEntry | null {
-    const row = this.database.prepare(`
-      SELECT * FROM journal_entries
-      WHERE id = ? AND source_kind = 'web' AND body_format = 'rich'
-    `).get(id) as EntryRow | undefined;
+    const row = this.statements.getArticleForEditing.get(id) as EntryRow | undefined;
     return row ? this.toEntry(row) : null;
   }
 
   listInlineAssets(id: number): InlineAssetRecord[] {
-    const rows = this.database.prepare(`
-      SELECT id, relative_path, preview_relative_path, poster_relative_path
-      FROM journal_assets
-      WHERE entry_id = ? AND source_kind = 'web' AND role = 'inline'
-      ORDER BY sort_order, id
-    `).all(id) as Array<{
+    const rows = this.statements.listInlineAssets.all(id) as Array<{
       id: number;
       relative_path: string;
       preview_relative_path: string;
@@ -965,11 +1406,7 @@ export class JournalRepository {
   }
 
   findCover(id: number): CoverAssetRecord | null {
-    const row = this.database.prepare(`
-      SELECT id, relative_path, preview_relative_path, poster_relative_path
-      FROM journal_assets
-      WHERE entry_id = ? AND source_kind = 'web' AND role = 'cover'
-    `).get(id) as {
+    const row = this.statements.findCover.get(id) as {
       id: number;
       relative_path: string;
       preview_relative_path: string;
@@ -1034,16 +1471,7 @@ export class JournalRepository {
   }
 
   findWebAsset(id: number, assetId: number): AssetRow | null {
-    const row = this.database.prepare(`
-      SELECT a.*
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      WHERE a.id = ?
-        AND a.entry_id = ?
-        AND a.source_kind = 'web'
-        AND e.source_kind = 'web'
-        AND e.body_format = 'rich'
-    `).get(assetId, id) as AssetRow | undefined;
+    const row = this.statements.findWebAsset.get(assetId, id) as AssetRow | undefined;
     return row ?? null;
   }
 
@@ -1210,45 +1638,23 @@ export class JournalRepository {
   }
 
   getPublicCommentRows(entryId: number): JournalCommentRow[] {
-    const rows = this.database.prepare(`
-      SELECT * FROM journal_entry_comments
-      WHERE entry_id = ?
-        AND status = 'published'
-        AND (
-          parent_id IS NULL
-          OR parent_id IN (
-            SELECT id FROM journal_entry_comments
-            WHERE entry_id = ? AND status = 'published' AND parent_id IS NULL
-          )
-        )
-      ORDER BY created_at ASC, id ASC
-    `).all(entryId, entryId) as CommentRow[];
+    const rows = this.statements.getPublicCommentRows.all(entryId, entryId) as CommentRow[];
     return rows.map(row => this.toComment(row));
   }
 
   getAdminCommentRows(entryId: number): JournalCommentRow[] {
-    const rows = this.database.prepare(`
-      SELECT * FROM journal_entry_comments
-      WHERE entry_id = ?
-      ORDER BY created_at ASC, id ASC
-    `).all(entryId) as CommentRow[];
+    const rows = this.statements.getAdminCommentRows.all(entryId) as CommentRow[];
     return rows.map(row => this.toComment(row));
   }
 
   getCommentRow(commentId: number): JournalCommentRow {
-    const row = this.database.prepare(
-      'SELECT * FROM journal_entry_comments WHERE id = ?',
-    ).get(commentId) as CommentRow | undefined;
+    const row = this.statements.getCommentRow.get(commentId) as CommentRow | undefined;
     if (!row) throw new Error(`Journal comment ${commentId} does not exist.`);
     return this.toComment(row);
   }
 
   getCommentContext(commentId: number): JournalCommentContext | null {
-    const row = this.database.prepare(`
-      SELECT entry_id, parent_id, author_role, status
-      FROM journal_entry_comments
-      WHERE id = ?
-    `).get(commentId) as Pick<CommentRow, 'entry_id' | 'parent_id' | 'author_role' | 'status'> | undefined;
+    const row = this.statements.getCommentContext.get(commentId) as Pick<CommentRow, 'entry_id' | 'parent_id' | 'author_role' | 'status'> | undefined;
     return row ? {
       entryId: row.entry_id,
       parentId: row.parent_id,
@@ -1274,34 +1680,12 @@ export class JournalRepository {
   }
 
   private interactionSummary(entryId: number, clientHash: string | null): JournalInteractionSummary {
-    const counts = this.database.prepare(`
-      SELECT
-        (
-          SELECT COUNT(*) FROM journal_entry_reactions
-          WHERE entry_id = ?
-        ) AS reaction_count,
-        (
-          SELECT COUNT(*) FROM journal_entry_comments c
-          WHERE c.entry_id = ?
-            AND c.status = 'published'
-            AND (
-              c.parent_id IS NULL
-              OR EXISTS (
-                SELECT 1 FROM journal_entry_comments p
-                WHERE p.id = c.parent_id AND p.status = 'published'
-              )
-            )
-        ) AS comment_count
-    `).get(entryId, entryId) as { reaction_count: number; comment_count: number };
+    const counts = this.statements.interactionSummary.get(entryId, entryId) as { reaction_count: number; comment_count: number };
     return {
       reactionCount: counts.reaction_count,
       commentCount: counts.comment_count,
       viewerReacted: clientHash !== null
-        && this.database.prepare(`
-          SELECT 1 FROM journal_entry_reactions
-          WHERE entry_id = ? AND client_hash = ?
-          LIMIT 1
-        `).get(entryId, clientHash) !== undefined,
+        && this.statements.viewerReaction.get(entryId, clientHash) !== undefined,
     };
   }
 
@@ -1347,14 +1731,7 @@ export class JournalRepository {
   }
 
   listPublicChannelTags(channel: JournalChannel): Array<{ tag: string; count: number }> {
-    const rows = this.database.prepare(`
-      SELECT e.tags_json, e.source_created_at
-      FROM journal_entries e
-      WHERE ${this.groupRepresentativeCondition('e')}
-        AND e.publication_status = 'published'
-        AND e.visibility = 'public'
-        AND e.channel = ?
-    `).all(channel) as Array<Pick<EntryRow, 'tags_json' | 'source_created_at'>>;
+    const rows = this.statements.listPublicChannelTags.all(channel) as Array<Pick<EntryRow, 'tags_json' | 'source_created_at'>>;
     const tagCounts = new Map<string, { tag: string; count: number; latestAt: string }>();
     for (const row of rows) {
       for (const tag of new Set(parseStoredEntryTags(row.tags_json))) {
@@ -1427,11 +1804,17 @@ export class JournalRepository {
     `).all(...parameters, filters.limit + 1) as EntryRow[];
     const hasNext = rows.length > filters.limit;
     const pageRows = rows.slice(0, filters.limit);
+    const previewFlags = pageRows.map(row => row.visibility === 'protected'
+      && !filters.canReadProtectedContent(row.public_id, row.access_revision));
+    const entries = this.toEntries(
+      pageRows.filter((row, index) => !previewFlags[index]),
+      filters.visitorClientHash ?? null,
+    );
+    let entryIndex = 0;
     return {
-      entries: pageRows.map((row) => row.visibility === 'protected'
-        && !filters.canReadProtectedContent(row.public_id, row.access_revision)
+      entries: pageRows.map((row, index) => previewFlags[index]
         ? this.toProtectedPreview(row)
-        : this.toEntry(row, filters.visitorClientHash ?? null)),
+        : entries[entryIndex++]!),
       nextCursor: hasNext && pageRows.length > 0
         ? encodeCursor(pageRows[pageRows.length - 1] as EntryRow)
         : null,
@@ -1444,12 +1827,7 @@ export class JournalRepository {
     limit: number;
     canReadProtectedContent: (publicId: string, accessRevision: number) => boolean;
   }): JournalDiscoverySearchResponse {
-    const rows = this.database.prepare(`
-      SELECT e.* FROM journal_entries e
-      WHERE ${this.groupRepresentativeCondition('e')}
-        AND e.publication_status = 'published'
-        AND e.visibility IN ('public', 'protected')
-    `).all() as DiscoveryEntryRow[];
+    const rows = this.statements.searchDiscovery.all() as DiscoveryEntryRow[];
 
     const matches: Array<{ row: DiscoveryEntryRow; rank: number }> = [];
     for (const row of rows) {
@@ -1500,18 +1878,7 @@ export class JournalRepository {
   }
 
   getDiscoveryArchiveOverview(): JournalDiscoveryArchiveOverview {
-    const rows = this.database.prepare(`
-      SELECT
-        strftime('%Y', e.source_created_at, '+8 hours') AS year,
-        strftime('%m', e.source_created_at, '+8 hours') AS month,
-        COUNT(*) AS count
-      FROM journal_entries e
-      WHERE ${this.groupRepresentativeCondition('e')}
-        AND e.publication_status = 'published'
-        AND e.visibility IN ('public', 'protected')
-      GROUP BY year, month
-      ORDER BY year DESC, month DESC
-    `).all() as Array<{ year: string; month: string; count: number }>;
+    const rows = this.statements.getDiscoveryArchiveOverview.all() as Array<{ year: string; month: string; count: number }>;
 
     const years = new Map<number, JournalDiscoveryArchiveOverview['years'][number]>();
     for (const row of rows) {
@@ -1611,7 +1978,7 @@ export class JournalRepository {
     const pageRows = rows.slice(0, filters.limit);
 
     return {
-      entries: pageRows.map((row) => this.toEntry(row)),
+      entries: this.toEntries(pageRows),
       nextCursor: hasNext && pageRows.length > 0
         ? encodeCursor(pageRows[pageRows.length - 1] as EntryRow)
         : null,
@@ -1636,7 +2003,7 @@ export class JournalRepository {
     `).all(...parameters, filters.pageSize, offset) as EntryRow[];
 
     return {
-      entries: rows.map((row) => this.toEntry(row)),
+      entries: this.toEntries(rows),
       page: filters.page,
       pageSize: filters.pageSize,
       total: totalRow.count,
@@ -1692,40 +2059,12 @@ export class JournalRepository {
   }
 
   listOnThisDay(monthDay: string, currentYear: string): JournalEntry[] {
-    const rows = this.database.prepare(`
-      SELECT e.* FROM journal_entries e
-      WHERE strftime('%m-%d', e.source_created_at, '+8 hours') = ?
-        AND strftime('%Y', e.source_created_at, '+8 hours') < ?
-        AND e.publication_status = 'published'
-        AND ${this.groupRepresentativeCondition('e')}
-      ORDER BY e.source_created_at DESC, e.id DESC
-    `).all(monthDay, currentYear) as EntryRow[];
-    return rows.map((row) => this.toEntry(row));
+    const rows = this.statements.listOnThisDay.all(monthDay, currentYear) as EntryRow[];
+    return this.toEntries(rows);
   }
 
   getAssetAccess(assetId: number): JournalAssetAccess | null {
-    const row = this.database.prepare(`
-      SELECT
-        a.id, a.source_kind, a.drive_file_id, a.drive_md5_checksum, a.kind, a.relative_path, a.preview_relative_path, a.poster_relative_path,
-        a.original_name, a.mime_type, a.byte_size,
-        representative.visibility,
-        representative.public_id,
-        representative.access_revision
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      JOIN journal_entries representative ON representative.id = CASE
-        WHEN e.media_group_id IS NULL THEN e.id
-        ELSE (
-          SELECT grouped.id
-          FROM journal_entries grouped
-          WHERE grouped.chat_id = e.chat_id
-            AND grouped.media_group_id = e.media_group_id
-          ORDER BY grouped.source_message_id, grouped.id
-          LIMIT 1
-        )
-      END
-      WHERE a.id = ?
-    `).get(assetId) as {
+    const row = this.statements.getAssetAccess.get(assetId) as {
       id: number;
       source_kind: JournalAssetSourceKind;
       drive_file_id: string | null;
@@ -1760,17 +2099,7 @@ export class JournalRepository {
   }
 
   listImageAssetsMissingPreview(): JournalImagePreviewBackfillAsset[] {
-    const rows = this.database.prepare(`
-      SELECT id, relative_path
-      FROM journal_assets
-      WHERE preview_relative_path IS NULL
-        AND (
-          kind = 'photo'
-          OR (kind IN ('sticker', 'animation') AND mime_type LIKE 'image/%')
-        )
-        AND relative_path IS NOT NULL
-      ORDER BY id
-    `).all() as Array<{ id: number; relative_path: string }>;
+    const rows = this.statements.listImageAssetsMissingPreview.all() as Array<{ id: number; relative_path: string }>;
     return rows.map((row) => ({ id: row.id, relativePath: row.relative_path }));
   }
 
@@ -1793,15 +2122,7 @@ export class JournalRepository {
   }
 
   listAnimatedAssetsMissingPoster(): JournalPosterBackfillAsset[] {
-    const rows = this.database.prepare(`
-      SELECT id, relative_path
-      FROM journal_assets
-      WHERE poster_relative_path IS NULL
-        AND kind = 'animation'
-        AND mime_type LIKE 'image/%'
-        AND relative_path IS NOT NULL
-      ORDER BY id
-    `).all() as Array<{ id: number; relative_path: string }>;
+    const rows = this.statements.listAnimatedAssetsMissingPoster.all() as Array<{ id: number; relative_path: string }>;
     return rows.map((row) => ({ id: row.id, relativePath: row.relative_path }));
   }
 
@@ -1817,21 +2138,7 @@ export class JournalRepository {
   }
 
   listVideoAssetsMissingPreview(): JournalVideoPreviewBackfillAsset[] {
-    const rows = this.database.prepare(`
-      SELECT id, relative_path
-      FROM journal_assets
-      WHERE preview_relative_path IS NULL
-        AND (
-          kind IN ('video', 'video_note')
-          OR (
-            kind = 'animation'
-            AND (mime_type IS NULL OR mime_type NOT LIKE 'image/%')
-          )
-          OR (kind = 'sticker' AND mime_type LIKE 'video/%')
-        )
-        AND relative_path IS NOT NULL
-      ORDER BY id
-    `).all() as Array<{ id: number; relative_path: string }>;
+    const rows = this.statements.listVideoAssetsMissingPreview.all() as Array<{ id: number; relative_path: string }>;
     return rows.map((row) => ({ id: row.id, relativePath: row.relative_path }));
   }
 
@@ -1849,23 +2156,12 @@ export class JournalRepository {
   }
 
   findContributionLinkByTokenHash(tokenHash: string): JournalContributionLinkRecord | null {
-    const row = this.database.prepare(`
-      SELECT id, token_hash, expires_at, revoked_at, created_at
-      FROM journal_contribution_links
-      WHERE token_hash = ?
-    `).get(tokenHash) as ContributionLinkRow | undefined;
+    const row = this.statements.findContributionLinkByTokenHash.get(tokenHash) as ContributionLinkRow | undefined;
     return row ? this.toContributionLink(row) : null;
   }
 
   getActiveContributionLink(now: string): JournalContributionLinkRecord | null {
-    const row = this.database.prepare(`
-      SELECT id, token_hash, expires_at, revoked_at, created_at
-      FROM journal_contribution_links
-      WHERE revoked_at IS NULL
-        AND (expires_at IS NULL OR expires_at > ?)
-      ORDER BY id DESC
-      LIMIT 1
-    `).get(now) as ContributionLinkRow | undefined;
+    const row = this.statements.getActiveContributionLink.get(now) as ContributionLinkRow | undefined;
     return row ? this.toContributionLink(row) : null;
   }
 
@@ -1888,11 +2184,7 @@ export class JournalRepository {
       return Number(result.lastInsertRowid);
     });
     const id = insert();
-    const row = this.database.prepare(`
-      SELECT id, token_hash, expires_at, revoked_at, created_at
-      FROM journal_contribution_links
-      WHERE id = ?
-    `).get(id) as ContributionLinkRow;
+    const row = this.statements.contributionLinkById.get(id) as ContributionLinkRow;
     return this.toContributionLink(row);
   }
 
@@ -1956,14 +2248,19 @@ export class JournalRepository {
     contributions: JournalContributionSummary[];
     pendingCount: number;
   } {
-    const rows = this.database.prepare(`
-      SELECT *
-      FROM journal_contributions
-      ORDER BY submitted_at DESC, id DESC
-    `).all() as ContributionRow[];
+    const rows = this.statements.listContributions.all() as ContributionRow[];
+    const assetsByContribution = new Map<number, ContributionAssetRow[]>(
+      rows.map(row => [row.id, []]),
+    );
+    if (rows.length > 0) {
+      const assets = this.statements.batchContributionAssets.all(JSON.stringify(rows.map(row => row.id))) as ContributionAssetRow[];
+      for (const asset of assets) {
+        assetsByContribution.get(asset.contribution_id)!.push(asset);
+      }
+    }
     return {
       contributions: rows.map((row) => {
-        const assets = this.contributionAssetsFor(row.id);
+        const assets = assetsByContribution.get(row.id)!;
         return {
           publicId: row.public_id,
           senderName: row.sender_name,
@@ -1987,12 +2284,7 @@ export class JournalRepository {
     publicId: string,
     assetId: number,
   ): JournalContributionStoredAsset | null {
-    const row = this.database.prepare(`
-      SELECT a.*
-      FROM journal_contribution_assets a
-      JOIN journal_contributions c ON c.id = a.contribution_id
-      WHERE c.public_id = ? AND a.id = ?
-    `).get(publicId, assetId) as ContributionAssetRow | undefined;
+    const row = this.statements.findContributionStoredAsset.get(publicId, assetId) as ContributionAssetRow | undefined;
     return row ? {
       id: row.id,
       relativePath: row.relative_path,
@@ -2128,13 +2420,18 @@ export class JournalRepository {
   }
 
   getSiteProfileOrNull(): JournalSiteProfileRecord | null {
-    const row = this.database.prepare(`
-      SELECT bio, avatar_webp, avatar_revision, weather_enabled, channel_tags_json,
-             about_intro, contact_items_json, updated_at
-      FROM journal_site_profile
-      WHERE id = 1
-    `).get() as SiteProfileRow | undefined;
+    const row = this.statements.getSiteProfileOrNull.get() as SiteProfileRow | undefined;
     return row ? this.toSiteProfile(row) : null;
+  }
+
+  getSiteProfileMetadataOrNull(): JournalSiteProfileMetadata | null {
+    const row = this.statements.getSiteProfileMetadataOrNull.get() as SiteProfileMetadataRow | undefined;
+    return row ? this.toSiteProfileMetadata(row) : null;
+  }
+
+  getSiteAvatarWebpOrNull(): Buffer | null {
+    const row = this.statements.getSiteAvatarWebpOrNull.get() as { avatar_webp: Buffer } | undefined;
+    return row ? row.avatar_webp : null;
   }
 
   initializeSiteProfile(bio: string, avatarWebp: Buffer, updatedAt: string): void {
@@ -2197,44 +2494,43 @@ export class JournalRepository {
     return this.getRequiredSiteProfile();
   }
 
-  getResumeOrNull(): JournalResumeRecord | null {
-    const row = this.database.prepare(`
-      SELECT format, original_name, content, rendered_html, access_mode,
-             access_password_hash, access_grant_id, access_revision, revision, updated_at
-      FROM journal_site_resume
-      WHERE id = 1
-    `).get() as {
-      format: JournalResumeFormat;
-      original_name: string;
-      content: Buffer;
-      rendered_html: string | null;
-      access_mode: JournalResumeAccessMode;
-      access_password_hash: string | null;
-      access_grant_id: string;
-      access_revision: number;
-      revision: number;
-      updated_at: string;
-    } | undefined;
+  getResumeMetadataOrNull(): JournalResumeMetadata | null {
+    const row = this.statements.getResumeMetadataOrNull.get() as ResumeMetadataRow | undefined;
+    return row ? this.toResumeMetadata(row) : null;
+  }
+
+  getResumeRenderOrNull(): JournalResumeRenderRecord | null {
+    const row = this.statements.getResumeRenderOrNull.get() as (ResumeMetadataRow & { rendered_html: string | null }) | undefined;
     return row ? {
-      format: row.format,
-      originalName: row.original_name,
+      ...this.toResumeMetadata(row),
+      renderedHtml: row.rendered_html,
+    } : null;
+  }
+
+  getResumeOrNull(): JournalResumeRecord | null {
+    const row = this.statements.getResumeOrNull.get() as (ResumeMetadataRow & { content: Buffer; rendered_html: string | null }) | undefined;
+    return row ? {
+      ...this.toResumeMetadata(row),
       content: row.content,
       renderedHtml: row.rendered_html,
+    } : null;
+  }
+
+  private toResumeMetadata(row: ResumeMetadataRow): JournalResumeMetadata {
+    return {
+      format: row.format,
+      originalName: row.original_name,
       accessMode: row.access_mode,
       accessPasswordHash: row.access_password_hash,
       accessGrantId: row.access_grant_id,
       accessRevision: row.access_revision,
       revision: row.revision,
       updatedAt: row.updated_at,
-    } : null;
+    };
   }
 
   getResumeShareLinkOrNull(): JournalResumeShareLinkRecord | null {
-    const row = this.database.prepare(`
-      SELECT token_hash, expires_at, created_at
-      FROM journal_resume_share_link
-      WHERE id = 1
-    `).get() as {
+    const row = this.statements.getResumeShareLinkOrNull.get() as {
       token_hash: string;
       expires_at: string;
       created_at: string;
@@ -2254,7 +2550,7 @@ export class JournalRepository {
     previewPages: JournalResumePreviewPageRecord[];
     accessGrantId: string;
     updatedAt: string;
-  }): JournalResumeRecord {
+  }): JournalResumeMetadata {
     const save = this.database.transaction(() => {
       this.database.prepare(`
         INSERT INTO journal_site_resume (
@@ -2280,17 +2576,13 @@ export class JournalRepository {
       this.replaceResumePreviewPagesInTransaction(input.previewPages);
     });
     save();
-    const record = this.getResumeOrNull();
+    const record = this.getResumeMetadataOrNull();
     if (!record) throw new Error('Journal resume was not stored.');
     return record;
   }
 
   listResumePreviewPageMetadata(): JournalResumePreviewPageMetadata[] {
-    const rows = this.database.prepare(`
-      SELECT page_number, width, height
-      FROM journal_resume_preview_pages
-      ORDER BY page_number ASC
-    `).all() as Array<{
+    const rows = this.statements.listResumePreviewPageMetadata.all() as Array<{
       page_number: number;
       width: number;
       height: number;
@@ -2303,12 +2595,7 @@ export class JournalRepository {
   }
 
   hasCompleteResumePreviewPages(): boolean {
-    const row = this.database.prepare(`
-      SELECT
-        COUNT(*) AS page_count,
-        COUNT(content_dark_webp) AS dark_page_count
-      FROM journal_resume_preview_pages
-    `).get() as {
+    const row = this.statements.hasCompleteResumePreviewPages.get() as {
       page_count: number;
       dark_page_count: number;
     };
@@ -2316,11 +2603,7 @@ export class JournalRepository {
   }
 
   getResumePreviewPageOrNull(pageNumber: number): JournalResumePreviewPageRecord | null {
-    const row = this.database.prepare(`
-      SELECT page_number, content_webp, content_dark_webp, width, height
-      FROM journal_resume_preview_pages
-      WHERE page_number = ?
-    `).get(pageNumber) as {
+    const row = this.statements.getResumePreviewPageOrNull.get(pageNumber) as {
       page_number: number;
       content_webp: Buffer;
       content_dark_webp: Buffer | null;
@@ -2340,13 +2623,30 @@ export class JournalRepository {
     };
   }
 
+  getResumePreviewPageThemeOrNull(pageNumber: number, theme: 'light' | 'dark'): Buffer | null {
+    if (theme === 'light') {
+      const row = this.statements.resumePreviewLight.get(pageNumber) as { content_webp: Buffer; has_dark: 0 | 1 } | undefined;
+      if (!row) return null;
+      if (!row.has_dark) {
+        throw new Error(`Dark resume preview page ${pageNumber} is missing.`);
+      }
+      return row.content_webp;
+    }
+    const row = this.statements.resumePreviewDark.get(pageNumber) as { content_dark_webp: Buffer | null } | undefined;
+    if (!row) return null;
+    if (!row.content_dark_webp) {
+      throw new Error(`Dark resume preview page ${pageNumber} is missing.`);
+    }
+    return row.content_dark_webp;
+  }
+
   replaceResumePreviewPages(pages: JournalResumePreviewPageRecord[]): void {
     this.database.transaction(() => {
       this.replaceResumePreviewPagesInTransaction(pages);
     })();
   }
 
-  updateResumeAccess(input: UpdateResumeAccessInput): JournalResumeRecord {
+  updateResumeAccess(input: UpdateResumeAccessInput): JournalResumeMetadata {
     const update = this.database.transaction(() => {
       this.database.prepare(`
         UPDATE journal_site_resume
@@ -2377,7 +2677,7 @@ export class JournalRepository {
       }
     });
     update();
-    const record = this.getResumeOrNull();
+    const record = this.getResumeMetadataOrNull();
     if (!record) throw new Error('Journal resume was not found.');
     return record;
   }
@@ -2418,23 +2718,18 @@ export class JournalRepository {
   }
 
   private findRowById(id: number): EntryRow | undefined {
-    return this.database.prepare('SELECT * FROM journal_entries WHERE id = ?')
+    return this.statements.findRowById
       .get(id) as EntryRow | undefined;
   }
 
   private findRowByPublicId(publicId: string): EntryRow | undefined {
-    return this.database.prepare('SELECT * FROM journal_entries WHERE public_id = ?')
+    return this.statements.findRowByPublicId
       .get(publicId) as EntryRow | undefined;
   }
 
   private representativeRow(row: EntryRow): EntryRow {
     if (row.media_group_id === null) return row;
-    const representative = this.database.prepare(`
-      SELECT * FROM journal_entries
-      WHERE chat_id = ? AND media_group_id = ?
-      ORDER BY source_message_id, id
-      LIMIT 1
-    `).get(row.chat_id, row.media_group_id) as EntryRow | undefined;
+    const representative = this.statements.representativeRow.get(row.chat_id, row.media_group_id) as EntryRow | undefined;
     if (!representative) {
       throw new Error(`Journal media group ${row.media_group_id} does not have an entry.`);
     }
@@ -2520,18 +2815,7 @@ export class JournalRepository {
       }
     }
 
-    const existingRows = this.database.prepare(`
-      SELECT a.id, a.kind
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      WHERE a.entry_id = ?
-        AND a.source_kind IN ('web', 'drive')
-        AND a.role = 'attachment'
-        AND e.source_kind = 'web'
-        AND e.body_format = 'plain'
-        AND e.publication_status = ?
-      ORDER BY a.sort_order, a.id
-    `).all(id, publicationStatus) as Array<{ id: number; kind: string }>;
+    const existingRows = this.statements.webAttachmentKinds.all(id, publicationStatus) as Array<{ id: number; kind: string }>;
     const updateSortOrder = this.database.prepare(`
       UPDATE journal_assets SET sort_order = ? WHERE id = ?
     `);
@@ -2581,11 +2865,7 @@ export class JournalRepository {
   private deletionTarget(row: EntryRow): JournalDeletionTarget {
     const entries = row.media_group_id === null
       ? [row]
-      : this.database.prepare(`
-          SELECT * FROM journal_entries
-          WHERE chat_id = ? AND media_group_id = ?
-          ORDER BY source_message_id, id
-        `).all(row.chat_id, row.media_group_id) as EntryRow[];
+      : this.statements.mediaGroupEntries.all(row.chat_id, row.media_group_id) as EntryRow[];
     const entryIds = entries.map((entry) => entry.id);
     const placeholders = entryIds.map(() => '?').join(', ');
     const assets = this.database.prepare(`
@@ -2607,11 +2887,67 @@ export class JournalRepository {
     };
   }
 
+  private toEntries(rows: EntryRow[], viewerClientHash: string | null = null): JournalEntry[] {
+    if (rows.length === 0) return [];
+    const assetsByEntry = new Map<number, AssetRow[]>(rows.map(row => [row.id, []]));
+    const mediaGroups = new Map<string, { chatId: string | null; mediaGroupId: string }>();
+    const assetsByGroup = new Map<string, AssetRow[]>();
+    const entryIds: number[] = [];
+    for (const row of rows) {
+      if (row.media_group_id === null) {
+        entryIds.push(row.id);
+      } else {
+        const key = JSON.stringify([row.chat_id, row.media_group_id]);
+        mediaGroups.set(key, { chatId: row.chat_id, mediaGroupId: row.media_group_id });
+        assetsByGroup.set(key, []);
+      }
+    }
+    if (entryIds.length > 0) {
+      const assets = this.statements.batchEntryAssets.all(JSON.stringify(entryIds)) as Array<AssetRow & { entry_id: number }>;
+      for (const asset of assets) assetsByEntry.get(asset.entry_id)!.push(asset);
+    }
+    if (mediaGroups.size > 0) {
+      const assets = this.statements.batchMediaGroupAssets.all(JSON.stringify([...mediaGroups.values()])) as Array<AssetRow & {
+        chat_id: string;
+        media_group_id: string;
+      }>;
+      for (const asset of assets) {
+        assetsByGroup.get(JSON.stringify([asset.chat_id, asset.media_group_id]))!.push(asset);
+      }
+    }
+    const idsJson = JSON.stringify(rows.map(row => row.id));
+    const reactions = this.statements.batchReactionCounts.all(idsJson) as Array<{ entry_id: number; count: number }>;
+    const comments = this.statements.batchCommentCounts.all(idsJson) as Array<{ entry_id: number; count: number }>;
+    const reactionCounts = new Map(reactions.map(row => [row.entry_id, row.count]));
+    const commentCounts = new Map(comments.map(row => [row.entry_id, row.count]));
+    const viewerReactions = new Set(viewerClientHash === null ? [] : (
+      this.statements.batchViewerReactions.all(idsJson, viewerClientHash) as Array<{ entry_id: number }>
+    ).map(row => row.entry_id));
+    return rows.map(row => this.entryFromRow(
+      row,
+      row.media_group_id === null
+        ? assetsByEntry.get(row.id)!
+        : assetsByGroup.get(JSON.stringify([row.chat_id, row.media_group_id]))!,
+      {
+        reactionCount: reactionCounts.get(row.id) ?? 0,
+        commentCount: commentCounts.get(row.id) ?? 0,
+        viewerReacted: viewerReactions.has(row.id),
+      },
+    ));
+  }
+
   private toEntry(row: EntryRow, viewerClientHash: string | null = null): JournalEntry {
-    const assets = this.assetsFor(row);
+    return this.entryFromRow(row, this.assetsFor(row), this.interactionSummary(row.id, viewerClientHash));
+  }
+
+  private entryFromRow(
+    row: EntryRow,
+    assets: AssetRow[],
+    interactions: JournalInteractionSummary,
+  ): JournalEntry {
     const richBody = row.rich_body_json === null
       ? null
-      : journalRichDocumentSchema.parse(JSON.parse(row.rich_body_json)) as JournalRichDocument;
+      : JSON.parse(row.rich_body_json) as JournalRichDocument;
     return {
       id: row.id,
       publicId: row.public_id,
@@ -2650,7 +2986,7 @@ export class JournalRepository {
         height: asset.height,
         duration: asset.duration,
       })),
-      interactions: this.interactionSummary(row.id, viewerClientHash),
+      interactions,
     };
   }
 
@@ -2680,24 +3016,9 @@ export class JournalRepository {
 
   private assetsFor(row: EntryRow): AssetRow[] {
     if (row.media_group_id === null) {
-      return this.database.prepare(`
-        SELECT id, source_kind, role, kind, original_name, mime_type, byte_size,
-               relative_path, preview_relative_path, poster_relative_path,
-               width, height, duration
-        FROM journal_assets
-        WHERE entry_id = ?
-        ORDER BY sort_order, id
-      `).all(row.id) as AssetRow[];
+      return this.statements.entryAssets.all(row.id) as AssetRow[];
     }
-    return this.database.prepare(`
-      SELECT a.id, a.source_kind, a.role, a.kind, a.original_name, a.mime_type, a.byte_size,
-             a.relative_path, a.preview_relative_path, a.poster_relative_path,
-             a.width, a.height, a.duration
-      FROM journal_assets a
-      JOIN journal_entries e ON e.id = a.entry_id
-      WHERE e.chat_id = ? AND e.media_group_id = ?
-      ORDER BY e.source_message_id, a.sort_order, a.id
-    `).all(row.chat_id, row.media_group_id) as AssetRow[];
+    return this.statements.mediaGroupAssets.all(row.chat_id, row.media_group_id) as AssetRow[];
   }
 
   private groupRepresentativeCondition(alias: string): string {
@@ -2713,30 +3034,17 @@ export class JournalRepository {
   }
 
   private findContributionRow(publicId: string): ContributionRow | undefined {
-    return this.database.prepare(`
-      SELECT *
-      FROM journal_contributions
-      WHERE public_id = ?
-    `).get(publicId) as ContributionRow | undefined;
+    return this.statements.findContributionRow.get(publicId) as ContributionRow | undefined;
   }
 
   private getContributionDetailById(id: number): JournalContributionDetail {
-    const row = this.database.prepare(`
-      SELECT *
-      FROM journal_contributions
-      WHERE id = ?
-    `).get(id) as ContributionRow | undefined;
+    const row = this.statements.getContributionDetailById.get(id) as ContributionRow | undefined;
     if (!row) throw new Error(`Contribution ${id} does not exist.`);
     return this.toContributionDetail(row);
   }
 
   private contributionAssetsFor(contributionId: number): ContributionAssetRow[] {
-    return this.database.prepare(`
-      SELECT *
-      FROM journal_contribution_assets
-      WHERE contribution_id = ?
-      ORDER BY sort_order, id
-    `).all(contributionId) as ContributionAssetRow[];
+    return this.statements.contributionAssetsFor.all(contributionId) as ContributionAssetRow[];
   }
 
   private toContributionDetail(row: ContributionRow): JournalContributionDetail {
@@ -2788,8 +3096,14 @@ export class JournalRepository {
 
   private toSiteProfile(row: SiteProfileRow): JournalSiteProfileRecord {
     return {
-      bio: row.bio,
+      ...this.toSiteProfileMetadata(row),
       avatarWebp: row.avatar_webp,
+    };
+  }
+
+  private toSiteProfileMetadata(row: SiteProfileMetadataRow): JournalSiteProfileMetadata {
+    return {
+      bio: row.bio,
       avatarRevision: row.avatar_revision,
       weatherEnabled: row.weather_enabled === 1,
       channelTags: journalChannelTagsSchema.parse(JSON.parse(row.channel_tags_json)),

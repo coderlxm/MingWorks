@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { vLoading } from 'element-plus';
+import 'element-plus/es/components/loading/style/css';
 import { useRoute, useRouter } from 'vue-router';
 import AiSuggestionButton from '../ui/AiSuggestionButton.vue';
 import JournalLoading from '../ui/JournalLoading.vue';

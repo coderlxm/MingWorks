@@ -525,6 +525,19 @@ const MIGRATIONS: DbMigration[] = [
       }
     },
   },
+  {
+    version: 28,
+    up(db) {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_startgg_dashboard_sets_completed
+        ON startgg_dashboard_sets(completed_at DESC, set_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_startgg_dashboard_sets_event_scope
+        ON startgg_dashboard_sets(watch_event_id, current_scope, completed_at DESC, set_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_startgg_pushed_sets_event_set
+        ON startgg_pushed_sets(watch_event_id, set_id);
+      `);
+    },
+  },
 ];
 
 export function runDbMigrations(db: Database.Database): void {

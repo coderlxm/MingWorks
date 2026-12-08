@@ -2,6 +2,7 @@ import type { Telegraf } from 'telegraf';
 import dayjs from 'dayjs';
 import sanitizeHtml from 'sanitize-html';
 import { decodeHTML } from 'entities';
+import { getDb } from '../../reminders/db.js';
 import { sendStartggWebPush, type StartggPushPayload } from './webPush.js';
 import { StartggNotificationError, clearDashboardNotificationError, dashboardPlayers, dashboardSeeds, markDashboardAttempt, markDashboardError, markDashboardSuccess, readDashboardSnapshot, saveDashboardSnapshot, type DashboardSet, type DashboardSnapshot } from './dashboardRepository.js';
 import {
@@ -43,7 +44,7 @@ import {
   fetchEventEntrantsDetailed,
   fetchEventBasic,
   fetchUserPlayer,
-  fetchEventFinalPhaseMeta,
+  fetchEventState,
   fetchEventStandings,
   fetchPhaseSeeds,
   fetchPhaseTracking,
@@ -440,6 +441,7 @@ async function processEvent(
   let tournamentName = eventRow.tournament_name;
   let eventDisplayName = eventRow.event_display_name;
   let resolvedEventSlug = normalizedSlug;
+  let phaseMeta: Awaited<ReturnType<typeof fetchEventHeader>> = null;
   if (refreshEventMeta) {
     const header = await fetchEventHeader(normalizedSlug);
     if (!header?.slug) {
@@ -448,6 +450,7 @@ async function processEvent(
     if (!header.tournament?.name || header.tournament.endAt === null) {
       throw new Error(`start.gg event missing tournament metadata: ${normalizedSlug}`);
     }
+    phaseMeta = header;
     resolvedEventId = header.id;
     tournamentName = header.tournament.name;
     eventDisplayName = header.name;
@@ -486,94 +489,106 @@ async function processEvent(
   const featuredEntrants = listEventFeaturedEntrants(eventRow.id);
   const featuredEntrantIds = featuredEntrants.map((fe) => fe.entrant_id);
   const allEntrantIds = [...new Set([...mappedEntrantIds, ...featuredEntrantIds])];
-  const [entrantSets, eventStandings] = await Promise.all([
+  const needsEventState = !refreshEventMeta && allEntrantIds.length === 0 && eventRow.final_phase_id === null;
+  const [entrantTracking, eventStandings, knownPhaseTracking, queriedEventState] = await Promise.all([
     allEntrantIds.length > 0
       ? fetchEventSetsByEntrants(normalizedSlug, allEntrantIds)
-      : Promise.resolve([]),
+      : Promise.resolve(null),
     allEntrantIds.length > 0
       ? fetchEntrantStandings(allEntrantIds)
       : Promise.resolve([]),
+    eventRow.final_phase_id !== null && eventRow.final_phase_name && eventRow.final_phase_num_seeds !== null
+      ? fetchPhaseTracking(eventRow.final_phase_id)
+      : Promise.resolve(null),
+    needsEventState ? fetchEventState(normalizedSlug) : Promise.resolve(null),
   ]);
+  if (needsEventState && queriedEventState === null) {
+    throw new Error(`start.gg event phase metadata missing: ${normalizedSlug}`);
+  }
+  const entrantSets = entrantTracking?.sets ?? [];
+  let eventState = phaseMeta?.state ?? entrantTracking?.eventState ?? queriedEventState ?? eventRow.event_state;
 
   const dashboardPlayerRows = dashboardPlayers(eventRow.id);
   const dashboardSeedRows = dashboardSeeds(eventRow.id).map(seed => ({ ...seed, phaseName: previousDashboard?.snapshot.seeds.find(item => item.phaseId === seed.phaseId)?.phaseName ?? null }));
   let changed = 0;
   let activeSetCount = 0;
 
-  for (const player of players) {
-    const entrantId = entrantMappings.get(player.id) ?? null;
-    const eventPlayerName = findStartggWatchEventEntrant(player.id, eventRow.id)?.entrant_name
-      ?? player.player_name;
-    const playerSets = entrantSets.filter((set) =>
-      set.slots.some((slot) => slot.entrant?.id === entrantId),
-    );
+  getDb().transaction(() => {
+    for (const player of players) {
+      const entrantId = entrantMappings.get(player.id) ?? null;
+      const eventPlayerName = findStartggWatchEventEntrant(player.id, eventRow.id)?.entrant_name
+        ?? player.player_name;
+      const playerSets = entrantSets.filter((set) =>
+        set.slots.some((slot) => slot.entrant?.id === entrantId),
+      );
 
-    const snapshot = computePlayerSnapshot(normalizedSlug, playerSets, entrantId, eventStandings);
-    const dashboardPlayer = dashboardPlayerRows.find(item => item.id === player.id)!;
-    Object.assign(dashboardPlayer, {
-      playerName: eventPlayerName, entrantId, status: snapshot.status, placement: snapshot.placement,
-      placementIsFinal: eventStandings.find(item => item.entrant?.id === entrantId)?.isFinal === true,
-      lastSetScoreText: snapshot.lastSetScoreText, lastSetRoundLabel: snapshot.lastSetRoundLabel,
-      capturedAt: new Date().toISOString(),
-    });
-    if (snapshot.activeSetExists) {
-      activeSetCount += 1;
-    }
-    const previous = findStartggWatchSnapshot(player.id, eventRow.id);
-    const initialMessagePending = !previous || previous.initial_message_sent === 0;
-    const setsToPush = selectSetsToPush(playerSets, player.id, eventRow.id);
-    upsertStartggWatchSnapshot({
-      watch_player_id: player.id,
-      watch_event_id: eventRow.id,
-      status: snapshot.status,
-      placement: snapshot.placement,
-      last_set_id: snapshot.lastSetId,
-      last_set_round: snapshot.lastSetRound,
-      last_set_round_label: snapshot.lastSetRoundLabel,
-      last_set_score_text: snapshot.lastSetScoreText,
-      last_set_state: snapshot.lastSetState,
-      captured_at: new Date().toISOString(),
-    });
+      const snapshot = computePlayerSnapshot(normalizedSlug, playerSets, entrantId, eventStandings);
+      const dashboardPlayer = dashboardPlayerRows.find(item => item.id === player.id)!;
+      Object.assign(dashboardPlayer, {
+        playerName: eventPlayerName, entrantId, status: snapshot.status, placement: snapshot.placement,
+        placementIsFinal: eventStandings.find(item => item.entrant?.id === entrantId)?.isFinal === true,
+        lastSetScoreText: snapshot.lastSetScoreText, lastSetRoundLabel: snapshot.lastSetRoundLabel,
+        capturedAt: new Date().toISOString(),
+      });
+      if (snapshot.activeSetExists) {
+        activeSetCount += 1;
+      }
+      const previous = findStartggWatchSnapshot(player.id, eventRow.id);
+      const initialMessagePending = !previous || previous.initial_message_sent === 0;
+      const setsToPush = selectSetsToPush(playerSets, player.id, eventRow.id);
+      upsertStartggWatchSnapshot({
+        watch_player_id: player.id,
+        watch_event_id: eventRow.id,
+        status: snapshot.status,
+        placement: snapshot.placement,
+        last_set_id: snapshot.lastSetId,
+        last_set_round: snapshot.lastSetRound,
+        last_set_round_label: snapshot.lastSetRoundLabel,
+        last_set_score_text: snapshot.lastSetScoreText,
+        last_set_state: snapshot.lastSetState,
+        captured_at: new Date().toISOString(),
+      });
 
-    if (initialMessagePending) {
-      if (playerSets.length === 0) continue;
+      if (initialMessagePending) {
+        if (playerSets.length === 0) continue;
 
-      for (const set of playerSets.filter(
-        (item) => Number.isInteger(item.id) && item.completedAt !== null,
-      )) {
-        markStartggPushedSet(player.id, eventRow.id, set.id);
+        for (const set of playerSets.filter(
+          (item) => Number.isInteger(item.id) && item.completedAt !== null,
+        )) {
+          markStartggPushedSet(player.id, eventRow.id, set.id);
+        }
+
+        changed += 1;
+        playerUpdates.push({
+          playerName: eventPlayerName,
+          status: snapshot.status,
+          placement: snapshot.placement,
+          roundLabel: snapshot.lastSetRoundLabel,
+          scoreText: snapshot.lastSetScoreText,
+          setPageUrl: snapshot.setPageUrl,
+        });
+        pendingInitialMessagePlayerIds.push(player.id);
+        continue;
       }
 
-      changed += 1;
-      playerUpdates.push({
-        playerName: eventPlayerName,
-        status: snapshot.status,
-        placement: snapshot.placement,
-        roundLabel: snapshot.lastSetRoundLabel,
-        scoreText: snapshot.lastSetScoreText,
-        setPageUrl: snapshot.setPageUrl,
-      });
-      pendingInitialMessagePlayerIds.push(player.id);
-      continue;
-    }
+      if (setsToPush.length === 0) continue;
 
-    if (setsToPush.length === 0) continue;
-
-    for (const set of setsToPush) {
-      changed += 1;
-      const setPageUrl = `https://www.start.gg/${normalizedSlug}/set/${set.id}`;
-      playerUpdates.push({
-        playerName: eventPlayerName,
-        status: snapshot.status,
-        placement: snapshot.placement,
-        roundLabel: set.fullRoundText,
-        scoreText: buildSetScoreText(set.displayScore),
-        setPageUrl,
-      });
-      pendingPlayerSetMarks.push({ watchPlayerId: player.id, setId: set.id });
-      pendingPlayerSetIds.add(set.id);
+      for (const set of setsToPush) {
+        changed += 1;
+        const setPageUrl = `https://www.start.gg/${normalizedSlug}/set/${set.id}`;
+        playerUpdates.push({
+          playerName: eventPlayerName,
+          status: snapshot.status,
+          placement: snapshot.placement,
+          roundLabel: set.fullRoundText,
+          scoreText: buildSetScoreText(set.displayScore),
+          setPageUrl,
+        });
+        pendingPlayerSetMarks.push({ watchPlayerId: player.id, setId: set.id });
+        pendingPlayerSetIds.add(set.id);
+      }
     }
-  }
+  })();
 
   const featuredSetResults: StartggFeaturedSetResultItem[] = [];
   if (featuredEntrants.length > 0) {
@@ -624,22 +639,18 @@ async function processEvent(
   let finalPhaseId = eventRow.final_phase_id;
   let finalPhaseName = eventRow.final_phase_name;
   let finalPhaseNumSeeds = eventRow.final_phase_num_seeds;
-  const phaseMeta = await fetchEventFinalPhaseMeta(normalizedSlug);
-  if (!phaseMeta) {
-    throw new Error(`start.gg event phase metadata missing: ${normalizedSlug}`);
-  }
-  let eventState = phaseMeta.state;
   let finalEntrantsFetched = false;
   let dashboardFinalEntrants = previousDashboard?.snapshot.finalPhase?.entrants ?? [];
   let dashboardFinalStandings = previousDashboard?.snapshot.finalPhase?.standings ?? [];
-  let phaseTracking: Awaited<ReturnType<typeof fetchPhaseTracking>> | null = null;
+  let phaseTracking = knownPhaseTracking;
 
   if (refreshEventMeta) {
+    if (!phaseMeta) throw new Error(`start.gg event phase metadata missing: ${normalizedSlug}`);
     for (const seed of dashboardSeedRows) seed.phaseName = phaseMeta.phases.find(phase => phase.id === seed.phaseId)?.name ?? null;
     const discoveredPhase = finalPhaseId === null ? selectFinalPhase(phaseMeta.phases) : null;
     updateStartggWatchEventFinalPhase({
       eventRowId: eventRow.id,
-      eventState,
+      eventState: phaseMeta.state,
       phaseId: discoveredPhase?.id ?? null,
       phaseName: discoveredPhase?.name ?? null,
       phaseNumSeeds: discoveredPhase?.numSeeds ?? null,
@@ -659,7 +670,7 @@ async function processEvent(
         phaseId: discoveredPhase.id, phaseName: discoveredPhase.name,
       }));
       phaseTracking = baselineTracking;
-      eventState = baselineTracking.eventState;
+      eventState = entrantTracking?.eventState === 'COMPLETED' ? 'COMPLETED' : baselineTracking.eventState;
       for (const set of baselineTracking.sets.filter(
         (item) => item.completedAt !== null && Number.isInteger(item.id),
       )) {
@@ -685,7 +696,7 @@ async function processEvent(
       dashboardFinalEntrants = seeds.filter(seed => seed.entrant !== null).map(seed => ({ seedNum: seed.seedNum, entrantId: seed.entrant!.id, entrantName: seed.entrant!.name, phaseId: finalPhaseId!, phaseName: finalPhaseName }));
     }
     phaseTracking ??= await fetchPhaseTracking(finalPhaseId);
-    eventState = phaseTracking.eventState;
+    eventState = entrantTracking?.eventState === 'COMPLETED' ? 'COMPLETED' : phaseTracking.eventState;
     const phaseSets = phaseTracking.sets;
     const activePhaseSetCount = phaseSets.filter((set) => set.startedAt !== null && set.completedAt === null).length;
     if (eventState !== 'COMPLETED') {
@@ -754,10 +765,17 @@ async function processEvent(
   const collect = (set: TrackedSetNode, sources: DashboardSet['sources']) => {
     if (!Number.isInteger(set.id)) return;
     const existing = dashboardSets.get(set.id);
+    const mergedSources = [...new Set([...(existing?.sources ?? []), ...sources])];
+    if (existing && !(existing.completedAt === null && (
+      set.completedAt !== null || (existing.startedAt === null && set.startedAt !== null)
+    ))) {
+      dashboardSets.set(set.id, { ...existing, sources: mergedSources, observedAt });
+      return;
+    }
     dashboardSets.set(set.id, { eventId: resolvedEventId!, setId: set.id, roundLabel: set.fullRoundText,
       displayScore: set.displayScore, state: set.state, startedAt: set.startedAt, completedAt: set.completedAt,
       winnerId: set.winnerId, slots: set.slots.map(slot => ({ entrantId: slot.entrant?.id ?? null, name: slot.entrant?.name ?? null })),
-      sources: [...new Set([...(existing?.sources ?? []), ...sources])], observedAt,
+      sources: mergedSources, observedAt,
       url: `https://www.start.gg/${normalizedSlug}/set/${set.id}` });
   };
   for (const set of entrantSets) {
@@ -817,18 +835,20 @@ async function sendStartggEventSummary(
     const messageId = await sendTelegramMessageWithId(message, bot);
     recordStartggSentMessage(messageId);
   }
-  for (const playerId of result.pendingInitialMessagePlayerIds) {
-    markStartggInitialMessageSent(playerId, eventRowId);
-  }
-  for (const mark of result.pendingPlayerSetMarks) {
-    markStartggPushedSet(mark.watchPlayerId, eventRowId, mark.setId);
-  }
-  for (const setId of result.pendingEventSetIds) {
-    markStartggEventPushedSet(eventRowId, setId);
-  }
-  if (result.finalPhaseTrackingPending) {
-    markStartggFinalPhaseTrackingCompleted(eventRowId);
-  }
+  getDb().transaction(() => {
+    for (const playerId of result.pendingInitialMessagePlayerIds) {
+      markStartggInitialMessageSent(playerId, eventRowId);
+    }
+    for (const mark of result.pendingPlayerSetMarks) {
+      markStartggPushedSet(mark.watchPlayerId, eventRowId, mark.setId);
+    }
+    for (const setId of result.pendingEventSetIds) {
+      markStartggEventPushedSet(eventRowId, setId);
+    }
+    if (result.finalPhaseTrackingPending) {
+      markStartggFinalPhaseTrackingCompleted(eventRowId);
+    }
+  })();
   if (messages.length === 0) return null;
   return {
     title: `${result.summary.tournamentName} · ${result.summary.eventName}`,
@@ -848,24 +868,17 @@ export async function runStartggWatchOnce(bot?: Telegraf, options?: RunStartggWa
     : events;
 
   markDashboardAttempt('global');
-  const results: EventProcessResult[] = [];
-  for (const eventRow of targetEvents) {
+  const settledResults = await Promise.allSettled(targetEvents.map(async (eventRow) => {
     markDashboardAttempt(String(eventRow.id));
-    try {
-      results.push(await processEvent(eventRow, players, options?.refreshEntrantMappings !== false, options?.refreshEventMeta !== false));
-    } catch (error) {
-      markDashboardError(String(eventRow.id), error);
-      markDashboardError('global', error);
-      throw error;
-    }
-  }
-  markDashboardSuccess('global', options?.refreshEventMeta !== false && targetEvents.length === events.length);
-
+    return processEvent(eventRow, players, options?.refreshEntrantMappings !== false, options?.refreshEventMeta !== false);
+  }));
   let changed = 0;
   let activeSetCount = 0;
   const activeEventSlugs: string[] = [];
   const pushPayloads: StartggPushPayload[] = [];
-  for (const [index, result] of results.entries()) {
+  for (const [index, settledResult] of settledResults.entries()) {
+    if (settledResult.status !== 'fulfilled') continue;
+    const result = settledResult.value;
     changed += result.changed;
     activeSetCount += result.activeSetCount;
     if (result.shouldFastPoll) {
@@ -879,11 +892,24 @@ export async function runStartggWatchOnce(bot?: Telegraf, options?: RunStartggWa
       } catch (error) {
         markDashboardError(String(targetEvents[index]!.id), error, true);
         markDashboardError('global', error, true);
+        if (error instanceof StartggNotificationError) throw error;
         throw new StartggNotificationError(error instanceof Error ? error.message : String(error), { cause: error });
       }
     }
   }
 
+  let firstFailure: PromiseRejectedResult | undefined;
+  for (const [index, result] of settledResults.entries()) {
+    if (result.status === 'rejected') {
+      markDashboardError(String(targetEvents[index]!.id), result.reason);
+      firstFailure ??= result;
+    }
+  }
+  if (firstFailure) {
+    markDashboardError('global', firstFailure.reason);
+    throw firstFailure.reason;
+  }
+  markDashboardSuccess('global', options?.refreshEventMeta !== false && targetEvents.length === events.length);
   clearDashboardNotificationError('global');
   for (const payload of pushPayloads) {
     try {

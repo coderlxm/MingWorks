@@ -4,6 +4,14 @@ query EventTrackingHeader($slug: String!) {
     id
     name
     slug
+    state
+    phases {
+      id
+      name
+      phaseOrder
+      numSeeds
+      state
+    }
     tournament {
       id
       name
@@ -148,6 +156,28 @@ query UserPlayer($slug: String!) {
 }
 `;
 
+export const PLAYER_RECENT_SET_NODE_FIELDS = `
+id
+completedAt
+event {
+  id
+  name
+  slug
+  startAt
+  videogame {
+    id
+    name
+  }
+  tournament {
+    id
+    name
+    slug
+    startAt
+    endAt
+  }
+}
+`;
+
 export const PLAYER_RECENT_SETS_QUERY = `
 query PlayerRecentSets($playerId: ID!, $playerIds: [ID!]!, $updatedAfter: Timestamp, $page: Int!, $perPage: Int!) {
   player(id: $playerId) {
@@ -157,25 +187,7 @@ query PlayerRecentSets($playerId: ID!, $playerIds: [ID!]!, $updatedAfter: Timest
         totalPages
       }
       nodes {
-        id
-        completedAt
-        event {
-          id
-          name
-          slug
-          startAt
-          videogame {
-            id
-            name
-          }
-          tournament {
-            id
-            name
-            slug
-            startAt
-            endAt
-          }
-        }
+        ${PLAYER_RECENT_SET_NODE_FIELDS}
       }
     }
   }
@@ -245,6 +257,7 @@ nodes {
 export const EVENT_SETS_BY_ENTRANTS_QUERY = `
 query EventSetsByEntrants($slug: String!, $entrantIds: [ID!]!, $page: Int!, $perPage: Int!) {
   event(slug: $slug) {
+    state
     sets(page: $page, perPage: $perPage, sortType: STANDARD, filters: { entrantIds: $entrantIds }) {
       pageInfo {
         totalPages
@@ -377,6 +390,8 @@ export interface EventTrackingHeaderResponse {
     id: number;
     name: string;
     slug: string | null;
+    state: string;
+    phases: NonNullable<EventFinalPhaseMetaResponse['event']>['phases'];
     tournament: {
       id: number;
       name: string;
@@ -414,6 +429,7 @@ export interface EventTrackingStandingsPageResponse {
 
 export interface EventSetsByEntrantsResponse {
   event: {
+    state: string;
     sets: {
       pageInfo: PageInfo | null;
       nodes: SetNodeFields[];

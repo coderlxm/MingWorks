@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown } from '@element-plus/icons-vue';
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import 'element-plus/es/components/dropdown/style/css';
 import { computed } from 'vue';
 import { journalChannels, plainJournalChannels } from '../../journalChannels';
 import type { JournalEntry, JournalPlainChannel } from '../../types';

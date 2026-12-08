@@ -11,7 +11,7 @@ import {
   journalSiteProfileAboutIntroSchema,
   journalSiteProfileBioSchema,
 } from '../shared/journalProtocol.js';
-import type { JournalRepository, JournalSiteProfileRecord } from './data/repository.js';
+import type { JournalRepository, JournalSiteProfileMetadata } from './data/repository.js';
 import type { JournalResumeService } from './resume/resumeService.js';
 
 export const maxSiteProfileAvatarBytes = 5 * 1024 * 1024;
@@ -30,16 +30,20 @@ export class JournalSiteProfileInputError extends Error {
 }
 
 export class JournalSiteProfileService {
+  private cachedMetadata: JournalSiteProfileMetadata | null = null;
+
   constructor(
     private readonly repository: JournalRepository,
     private readonly resumeService: JournalResumeService,
   ) {}
 
   async initialize(initialAvatarPath: string): Promise<void> {
-    if (this.repository.getSiteProfileOrNull()) return;
+    this.cachedMetadata = this.repository.getSiteProfileMetadataOrNull();
+    if (this.cachedMetadata) return;
     const source = await fs.promises.readFile(initialAvatarPath);
     const avatarWebp = await this.processAvatar(source);
     this.repository.initializeSiteProfile(initialBio, avatarWebp, new Date().toISOString());
+    this.cachedMetadata = this.getRequiredProfile();
   }
 
   getProfile(): JournalSiteProfile {
@@ -47,7 +51,9 @@ export class JournalSiteProfileService {
   }
 
   getAvatarWebp(): Buffer {
-    return this.getRequiredProfile().avatarWebp;
+    const avatarWebp = this.repository.getSiteAvatarWebpOrNull();
+    if (avatarWebp === null) throw new Error('Journal site profile was not initialized.');
+    return avatarWebp;
   }
 
   async update(input: {
@@ -64,7 +70,7 @@ export class JournalSiteProfileService {
     const avatarWebp = input.avatar === null
       ? null
       : await this.processAvatarUpload(input.avatar);
-    const profile = this.repository.updateSiteProfile({
+    this.repository.updateSiteProfile({
       bio,
       avatarWebp,
       weatherEnabled: input.weatherEnabled,
@@ -73,7 +79,9 @@ export class JournalSiteProfileService {
       contactItems,
       updatedAt: new Date().toISOString(),
     });
-    return this.toPublicProfile(profile);
+    this.cachedMetadata = null;
+    this.cachedMetadata = this.getRequiredProfile();
+    return this.toPublicProfile(this.cachedMetadata);
   }
 
   private async processAvatarUpload(input: JournalSiteProfileAvatarUpload): Promise<Buffer> {
@@ -111,13 +119,14 @@ export class JournalSiteProfileService {
     }
   }
 
-  private getRequiredProfile(): JournalSiteProfileRecord {
-    const profile = this.repository.getSiteProfileOrNull();
+  private getRequiredProfile(): JournalSiteProfileMetadata {
+    const profile = this.cachedMetadata ?? this.repository.getSiteProfileMetadataOrNull();
     if (!profile) throw new Error('Journal site profile was not initialized.');
+    this.cachedMetadata = profile;
     return profile;
   }
 
-  private toPublicProfile(profile: JournalSiteProfileRecord): JournalSiteProfile {
+  private toPublicProfile(profile: JournalSiteProfileMetadata): JournalSiteProfile {
     return {
       bio: profile.bio,
       avatarUrl: `/api/site-profile/avatar?v=${profile.avatarRevision}`,
