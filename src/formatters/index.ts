@@ -102,21 +102,21 @@ export function formatWakeupMessage(weather: WeatherData | null): string {
   }
 
   const countdown = getCountdownInfo();
-  message += '⏳ <b>期待值回血中</b>\n';
+  const countdownLines: string[] = [];
   if (countdown.isHolidayToday && countdown.currentHolidayName) {
-    message += `🏝️ 正在享受<b>【${countdown.currentHolidayName}】</b>假期中！\n`;
+    countdownLines.push(`🏝️ 正在享受<b>【${countdown.currentHolidayName}】</b>假期中！`);
   }
   if (countdown.holiday) {
-    message += `📅 距离<b>【${countdown.holiday.name}】</b>还有 <b>${countdown.holiday.days}</b> 天\n`;
+    countdownLines.push(`📅 距离<b>【${countdown.holiday.name}】</b>还有 <b>${countdown.holiday.days}</b> 天`);
   }
-  if (countdown.gta6.days >= 0) {
-    const gtaEmoji = countdown.gta6.isSoon ? '🔥' : '🎮';
-    message += `${gtaEmoji} 距离<b>【GTA 6 发售】</b>还有 <b>${countdown.gta6.days}</b> 天\n`;
-  } else {
-    message += '🎮 <b>GTA 6 已发售，准备开玩！</b>\n';
+  if (countdownLines.length > 0) {
+    message += '⏳ <b>期待值回血中</b>\n';
+    message += `${countdownLines.join('\n')}\n`;
   }
 
-  message += '──────────────────\n';
+  if (weather || countdownLines.length > 0) {
+    message += '──────────────────\n';
+  }
 
   if (isWorkday) {
     message += '💪 加油，又是充满机遇的一天！别忘了打卡哦～';

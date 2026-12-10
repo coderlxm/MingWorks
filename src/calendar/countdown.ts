@@ -36,8 +36,6 @@ const JOURNAL_HOLIDAY_ID_BY_NAME = new Map<string, JournalHolidayId>([
   ['国庆节', 'national-day'],
 ]);
 
-const GTA6_DATE = '2026-11-19';
-
 function daysBetween(from: string, to: string): number {
   return diffBjDays(from, to);
 }
@@ -110,7 +108,6 @@ function buildHolidayPeriods(holidayDates: string[], workdayOverrides: string[])
 
 export interface CountdownInfo {
   holiday: { name: string; days: number } | null;
-  gta6: { days: number; isSoon: boolean };
   isHolidayToday: boolean;
   currentHolidayName: string | null;
 }
@@ -137,11 +134,8 @@ export function getCountdownInfo(): CountdownInfo {
     }
   }
 
-  const gta6Days = daysBetween(today, GTA6_DATE);
-
   return {
     holiday: nextHoliday,
-    gta6: { days: gta6Days, isSoon: gta6Days >= 0 && gta6Days < 30 },
     isHolidayToday: currentHoliday !== null,
     currentHolidayName: currentHoliday?.name ?? null,
   };
