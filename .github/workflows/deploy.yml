@@ -88,9 +88,12 @@ jobs:
               - 'tsconfig.json'
             journal_backend:
               - 'src/ai/models.ts'
+              - 'src/calendar/countdown.ts'
               - 'src/fetchers/qweatherCurrent.ts'
               - 'src/journal-server/**'
               - 'src/shared/**'
+              - 'src/utils/time.ts'
+              - 'data/china-holiday-*.json'
               - 'deploy/journal/**'
               - 'scripts/journal-backup'
               - 'scripts/restore-journal'
@@ -99,6 +102,7 @@ jobs:
               - '.npmrc'
               - 'tsconfig.json'
             bot:
+              - 'data/china-holiday-*.json'
               - 'src/*.ts'
               - 'src/ai/**'
               - 'src/bot/**'

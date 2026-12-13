@@ -23,7 +23,14 @@ const HOLIDAY_NAME_BY_START_DATE: Record<string, string> = {
   '2026-05-01': '劳动节',
   '2026-06-19': '端午节',
   '2026-09-25': '中秋节',
-  '2026-10-01': '国庆节'
+  '2026-10-01': '国庆节',
+  '2027-01-01': '元旦',
+  '2027-02-05': '春节',
+  '2027-04-03': '清明节',
+  '2027-05-01': '劳动节',
+  '2027-06-09': '端午节',
+  '2027-09-15': '中秋节',
+  '2027-10-01': '国庆节'
 };
 
 const JOURNAL_HOLIDAY_ID_BY_NAME = new Map<string, JournalHolidayId>([
@@ -131,6 +138,21 @@ export function getCountdownInfo(): CountdownInfo {
     if (h.start > today) {
       nextHoliday = { name: h.name, days: daysBetween(today, h.start) };
       break;
+    }
+  }
+
+  if (nextHoliday === null) {
+    const nextYearCalendar = loadHolidayCalendar(currentYear + 1);
+    const nextYearPeriods = buildHolidayPeriods(
+      nextYearCalendar?.holiday_overrides ?? [],
+      nextYearCalendar?.workday_overrides ?? [],
+    );
+    const firstNextYearHoliday = nextYearPeriods.find((h) => h.start > today);
+    if (firstNextYearHoliday) {
+      nextHoliday = {
+        name: firstNextYearHoliday.name,
+        days: daysBetween(today, firstNextYearHoliday.start),
+      };
     }
   }
 
