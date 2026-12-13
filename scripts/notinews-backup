@@ -9,12 +9,6 @@ DOWNLOAD_LOCK=/run/lock/notinews-download.lock
 REMOTE_ROOT=notinews-drive:NotiNewsBackups/bot
 DAILY_REMOTE=${REMOTE_ROOT}/daily
 MONTHLY_REMOTE=${REMOTE_ROOT}/monthly
-BACKUP_TIMESTAMP=$(TZ=Asia/Shanghai date +%Y-%m-%d-%H%M%S)
-BACKUP_DAY=$(TZ=Asia/Shanghai date +%d)
-DEPLOY_COMMIT=$(<"${PROJECT_DIR}/.deploy-commit")
-BACKUP_NAME=bot-v1-${BACKUP_TIMESTAMP}-${DEPLOY_COMMIT:0:7}.tar.gz
-ARCHIVE_PATH=${BACKUP_WORK_DIR}/${BACKUP_NAME}
-ARCHIVE_CHECKSUM_PATH=${ARCHIVE_PATH}.sha256
 install -d -m 700 "${BACKUP_WORK_DIR}"
 STAGING_ROOT=$(mktemp -d "${BACKUP_WORK_DIR}/staging.XXXXXX")
 BUNDLE_ROOT=${STAGING_ROOT}/notinews-backup-v1
@@ -23,18 +17,25 @@ RCLONE_ARGS=(--bind 0.0.0.0 --retries 1 --low-level-retries 1)
 BOT_STOPPED=false
 
 cleanup() {
-  rm -rf -- "${STAGING_ROOT}"
-  rm -f -- "${ARCHIVE_PATH}" "${ARCHIVE_CHECKSUM_PATH}"
   if [[ ${BOT_STOPPED} == true ]]; then
     systemctl start notinews-bot.service
   fi
+  rm -rf -- "${STAGING_ROOT}"
 }
 trap cleanup EXIT
 
 exec 9>"${DOWNLOAD_LOCK}"
 flock --exclusive 9
-systemctl stop notinews-bot.service
 BOT_STOPPED=true
+systemctl stop notinews-bot.service
+
+BACKUP_TIMESTAMP=$(TZ=Asia/Shanghai date +%Y-%m-%d-%H%M%S)
+BACKUP_DAY=${BACKUP_TIMESTAMP:8:2}
+CREATED_AT=$(TZ=Asia/Shanghai date --iso-8601=seconds)
+DEPLOY_COMMIT=$(<"${PROJECT_DIR}/.deploy-commit")
+BACKUP_NAME=bot-v1-${BACKUP_TIMESTAMP}-${DEPLOY_COMMIT:0:7}.tar.gz
+ARCHIVE_PATH=${STAGING_ROOT}/${BACKUP_NAME}
+ARCHIVE_CHECKSUM_PATH=${ARCHIVE_PATH}.sha256
 
 install -d -m 700 "${PAYLOAD_ROOT}/data"
 install -m 600 "${PROJECT_DIR}/.env" "${PAYLOAD_ROOT}/app.env"
@@ -42,10 +43,14 @@ install -m 600 "${PROJECT_DIR}/.deploy-commit" "${PAYLOAD_ROOT}/deploy-commit"
 install -m 600 /etc/systemd/system/notinews-bot.service "${PAYLOAD_ROOT}/notinews-bot.service"
 cp -a "${PROJECT_DIR}/data/." "${PAYLOAD_ROOT}/data/"
 
+systemctl start notinews-bot.service
+BOT_STOPPED=false
+exec 9>&-
+
 {
   echo 'format_version=1'
   echo 'component=bot'
-  echo "created_at=$(TZ=Asia/Shanghai date --iso-8601=seconds)"
+  echo "created_at=${CREATED_AT}"
   echo "git_commit=${DEPLOY_COMMIT}"
   echo "source_hostname=$(hostname)"
   echo 'data_layout=bot-v1'
@@ -62,7 +67,7 @@ chmod 600 "${BUNDLE_ROOT}/payload.sha256"
 
 tar -czf "${ARCHIVE_PATH}" -C "${STAGING_ROOT}" notinews-backup-v1
 (
-  cd "${BACKUP_WORK_DIR}"
+  cd "${STAGING_ROOT}"
   sha256sum "${BACKUP_NAME}" > "${BACKUP_NAME}.sha256"
 )
 
