@@ -48,6 +48,7 @@ install -m 600 /etc/systemd/system/notinews-bot.service "${PAYLOAD_ROOT}/notinew
 node "${PROJECT_DIR}/scripts/notinews-backup-snapshot.mjs" \
   "${PROJECT_DIR}/data/notinews.sqlite" \
   "${PAYLOAD_ROOT}/data/notinews.sqlite"
+chmod 600 "${PAYLOAD_ROOT}/data/notinews.sqlite"
 find "${PROJECT_DIR}/data" -mindepth 1 -maxdepth 1 \
   ! -name 'notinews.sqlite' \
   ! -name 'notinews.sqlite-wal' \
