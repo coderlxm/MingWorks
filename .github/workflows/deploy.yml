@@ -123,6 +123,7 @@ jobs:
               - 'deploy/notinews-failure-notify@.service'
               - 'scripts/install-video-download-tools'
               - 'scripts/notinews-backup'
+              - 'scripts/notinews-backup-snapshot.mjs'
               - 'scripts/notinews-deploy-release'
               - 'scripts/notinews-video-worker'
               - 'tsconfig.json'

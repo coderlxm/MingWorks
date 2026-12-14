@@ -41,7 +41,17 @@ install -d -m 700 "${PAYLOAD_ROOT}/data"
 install -m 600 "${PROJECT_DIR}/.env" "${PAYLOAD_ROOT}/app.env"
 install -m 600 "${PROJECT_DIR}/.deploy-commit" "${PAYLOAD_ROOT}/deploy-commit"
 install -m 600 /etc/systemd/system/notinews-bot.service "${PAYLOAD_ROOT}/notinews-bot.service"
-cp -a "${PROJECT_DIR}/data/." "${PAYLOAD_ROOT}/data/"
+# Snapshot the WAL-mode database through SQLite so the payload contains a single
+# consistent file instead of live database pages plus unsynced -wal/-shm files.
+node "${PROJECT_DIR}/scripts/notinews-backup-snapshot.mjs" \
+  "${PROJECT_DIR}/data/notinews.sqlite" \
+  "${PAYLOAD_ROOT}/data/notinews.sqlite"
+find "${PROJECT_DIR}/data" -mindepth 1 -maxdepth 1 \
+  ! -name 'notinews.sqlite' \
+  ! -name 'notinews.sqlite-wal' \
+  ! -name 'notinews.sqlite-shm' \
+  ! -name 'notinews.sqlite-journal' \
+  -exec cp -a -t "${PAYLOAD_ROOT}/data" -- {} +
 
 systemctl start notinews-bot.service
 BOT_STOPPED=false
