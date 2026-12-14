@@ -7,7 +7,13 @@ DEPLOY_COMMIT=${3:?Commit is required}
 
 # Downloads and backups use the same lock and must finish before activation.
 exec 9>/run/lock/notinews-download.lock
-flock --exclusive --nonblock 9
+flock --exclusive --timeout 120 9 || {
+  result=$?
+  if [[ $result == 1 ]]; then
+    echo '等待 120 秒超时，下载或备份任务占锁，本次发布未激活。' >&2
+  fi
+  exit "$result"
+}
 
 install -m 755 "$RELEASE_DIR/scripts/install-video-download-tools" /usr/local/sbin/install-video-download-tools
 /usr/local/sbin/install-video-download-tools
@@ -36,11 +42,8 @@ for workspace in apps/lu-dashboard apps/startgg-dashboard; do
   ln -s "$RELEASE_DIR/$workspace/node_modules" "$PROJECT_DIR/$workspace/node_modules"
 done
 
-systemctl start notinews-bot.service
-sleep 2
-systemctl is-active --quiet notinews-bot.service
 printf '%s\n' "$DEPLOY_COMMIT" > "$PROJECT_DIR/.deploy-commit"
-systemctl status notinews-bot.service --no-pager -l | sed -n '1,20p'
+systemctl start notinews-bot.service
 
 find "$PROJECT_DIR.releases" -mindepth 1 -maxdepth 1 -type d \
   ! -path "$RELEASE_DIR" -exec rm -rf -- {} +

@@ -619,26 +619,54 @@ jobs:
           "
 
       - name: Notify bot deploy success to Telegram
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: |
-          PORT="${SERVER_PORT:-22}"
+          if [[ -z "${TG_TOKEN//[[:space:]]/}" || -z "${TG_CHAT_ID//[[:space:]]/}" ]]; then
+            echo '::error::Missing TG_TOKEN or TG_CHAT_ID secret'
+            exit 1
+          fi
           SHORT_SHA="${GITHUB_SHA::7}"
-          ssh -p "$PORT" "$SERVER_USER@$SERVER_HOST" "
-            set -e
-            cd '$SERVER_PROJECT_DIR'
-            set -a
-            . ./.env
-            set +a
-            if [ -z \"\$TG_TOKEN\" ] || [ -z \"\$TG_CHAT_ID\" ]; then
-              echo 'TG_TOKEN or TG_CHAT_ID is missing in .env' >&2
-              exit 1
-            fi
-            RELEASE_TIME=\$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')
-            BOT_STATUS=\$(systemctl is-active notinews-bot.service)
-            MSG=\$(printf '✅ NotiNews Bot 已更新\n发布时间: %s\nCommit: %s\nBot 状态: %s' \"\${RELEASE_TIME}\" \"${SHORT_SHA}\" \"\${BOT_STATUS}\")
-            curl -sS -X POST \"https://api.telegram.org/bot\${TG_TOKEN}/sendMessage\" \
-              --data-urlencode \"chat_id=\${TG_CHAT_ID}\" \
-              --data-urlencode \"text=\${MSG}\" >/dev/null
-          "
+          RELEASE_TIME="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')"
+          MSG="$(printf '✅ NotiNews Bot 已更新\n发布时间: %s\nCommit: %s' "$RELEASE_TIME" "$SHORT_SHA")"
+          body="$RUNNER_TEMP/bot-notify.json"
+          curl_status=0
+          http="$(curl -sS --connect-timeout 10 --max-time 20 -o "$body" -w '%{http_code}' \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" \
+            --data-urlencode "text=${MSG}")" || curl_status=$?
+
+          warn() {
+            echo "::warning::Bot 已激活，Telegram 通知遇到临时错误（$1）"
+            exit 0
+          }
+          fail() {
+            echo "::error::Bot 已激活，Telegram 通知失败（$1）"
+            exit 1
+          }
+
+          case "$curl_status" in
+            0|6|7|18|28|52|55|56|92) ;;
+            *) fail "curl $curl_status" ;;
+          esac
+          case "$http" in
+            408|429|5??) warn "HTTP $http" ;;
+            4??) fail "HTTP $http" ;;
+          esac
+          [[ "$curl_status" == 0 ]] || warn "curl $curl_status"
+          [[ "$http" == 2?? ]] || fail "HTTP $http"
+          result="$(jq -ers '
+            if length != 1 then error("Expected one Telegram response")
+            elif .[0].ok == true then "ok"
+            elif .[0].ok == false and (.[0].error_code | type) == "number" then .[0].error_code
+            else error("Invalid Telegram response") end
+          ' "$body")" || fail '响应格式异常'
+          case "$result" in
+            ok) ;;
+            429|5[0-9][0-9]) warn "Telegram $result" ;;
+            *) fail "Telegram $result" ;;
+          esac
 
   startgg-dashboard:
     needs:

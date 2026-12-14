@@ -17,10 +17,12 @@ RCLONE_ARGS=(--bind 0.0.0.0 --retries 1 --low-level-retries 1)
 BOT_STOPPED=false
 
 cleanup() {
+  local status=$?
   if [[ ${BOT_STOPPED} == true ]]; then
-    systemctl start notinews-bot.service
+    systemctl start notinews-bot.service || status=$?
   fi
   rm -rf -- "${STAGING_ROOT}"
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -53,8 +55,17 @@ find "${PROJECT_DIR}/data" -mindepth 1 -maxdepth 1 \
   ! -name 'notinews.sqlite-journal' \
   -exec cp -a -t "${PAYLOAD_ROOT}/data" -- {} +
 
-systemctl start notinews-bot.service
+# Defer interruption across the handoff from EXIT cleanup to the normal start.
+interrupted=0
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
+trap 'interrupted=129' HUP
 BOT_STOPPED=false
+systemctl start notinews-bot.service
+trap - INT TERM HUP
+if (( interrupted )); then
+  exit "$interrupted"
+fi
 exec 9>&-
 
 {

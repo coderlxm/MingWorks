@@ -5,7 +5,9 @@ Wants=network-online.target
 OnFailure=notinews-failure-notify@%n.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=90
 User=root
 WorkingDirectory=/root/NotiNewsForXiaoming
 EnvironmentFile=/root/NotiNewsForXiaoming/.env
@@ -14,7 +16,8 @@ Environment=NODE_OPTIONS=--dns-result-order=ipv4first
 Environment=npm_config_disturl=https://npmmirror.com/mirrors/node
 Environment=RCLONE_CONFIG=/root/.config/rclone/rclone.conf
 UMask=0077
-ExecStart=/usr/local/bin/pnpm start:bot
+ExecStartPre=/usr/bin/node /root/NotiNewsForXiaoming/scripts/ensure-node-lts.mjs
+ExecStart=/usr/bin/node --import=tsx src/resident.ts
 Restart=on-failure
 RestartSec=5
 
