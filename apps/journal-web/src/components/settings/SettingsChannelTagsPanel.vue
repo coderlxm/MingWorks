@@ -78,12 +78,14 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
 
 <template>
   <SettingsSection
+    class="channel-tags"
     title="频道标签"
     :description="`配置各频道的优先置顶标签及顺序，每个频道最多 ${MAX_CHANNEL_TAGS} 个；仅当标签有公开内容时展示，其余高频标签自动补充，“全部”入口固定显示。`"
   >
     <SettingsCard
       v-for="group in channelTagGroups"
       :key="group.key"
+      class="channel-tags__card"
       :title="`${group.label}频道`"
     >
       <template #aside>
@@ -257,5 +259,24 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
 
 .channel-tags__input-row .button {
   flex: none;
+}
+
+@container (min-width: 60rem) {
+  .channel-tags {
+    --settings-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .channel-tags__card {
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+
+  .channel-tags__list {
+    align-content: start;
+  }
+
+  .channel-tags__input-row {
+    align-self: end;
+  }
 }
 </style>

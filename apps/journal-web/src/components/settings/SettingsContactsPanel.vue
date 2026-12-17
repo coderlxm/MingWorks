@@ -195,6 +195,14 @@ function updateText(
   grid-template-columns: minmax(0, 1fr);
 }
 
+@container (min-width: 52rem) {
+  .contact-row {
+    grid-template-columns: minmax(16rem, 1fr) minmax(0, 2.2fr);
+    align-items: center;
+    gap: 1.5rem;
+  }
+}
+
 @media (max-width: 599px) {
   .contact-row {
     padding: 0.9rem 0.95rem;

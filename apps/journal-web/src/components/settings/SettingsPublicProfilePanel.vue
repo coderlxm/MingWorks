@@ -23,8 +23,8 @@ const aboutIntroLength = computed(() => aboutIntro.value.trim().length);
 </script>
 
 <template>
-  <SettingsSection title="公开资料" description="站点头像、Bio 与「关于我」中的自我介绍，保存后对所有访客生效。">
-    <SettingsCard title="头像" description="显示在站点顶部与「关于我」页面，支持 JPEG、PNG、WebP，单张不超过 5 MB。">
+  <SettingsSection class="profile-panel" title="公开资料" description="保存后，所有访客都能看到更新后的资料。">
+    <SettingsCard class="profile-preview" title="头像" description="显示在站点顶部和「关于我」页面。支持 JPEG、PNG、WebP，最大 5 MB。">
       <div class="profile-identity">
         <img v-if="props.avatarUrl" class="profile-identity__avatar" :src="props.avatarUrl" alt="头像预览">
         <div class="profile-identity__copy">
@@ -42,7 +42,7 @@ const aboutIntroLength = computed(() => aboutIntro.value.trim().length);
       </div>
     </SettingsCard>
 
-    <SettingsCard title="介绍" description="Bio 是站点顶部的一句话简介，自我介绍会完整展示在「关于我」页面。">
+    <SettingsCard title="介绍" description="Bio 显示在站点顶部，自我介绍显示在「关于我」页面。">
       <label class="field">
         <span class="profile-field__heading">
           <span class="field__label">Bio</span>
@@ -55,6 +55,7 @@ const aboutIntroLength = computed(() => aboutIntro.value.trim().length);
         </span>
         <textarea
           v-model="bio"
+          class="profile-field__bio"
           rows="3"
           :disabled="props.disabled"
           :aria-invalid="bioLength > props.maxBioLength"
@@ -144,6 +145,44 @@ const aboutIntroLength = computed(() => aboutIntro.value.trim().length);
   width: 100%;
   resize: vertical;
   line-height: 1.7;
+}
+
+@container (min-width: 48rem) {
+  .profile-panel {
+    --settings-columns: minmax(16rem, 1fr) minmax(0, 2.2fr);
+  }
+
+  .profile-preview {
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+
+  .profile-identity {
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    align-self: center;
+    gap: 1.25rem;
+    text-align: center;
+  }
+
+  .profile-identity__avatar {
+    width: 7rem;
+    height: 7rem;
+  }
+
+  .profile-identity__copy {
+    gap: 0.5rem;
+  }
+
+  .profile-identity__copy p {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.65;
+  }
+
+  .profile-field__bio {
+    height: calc(2lh + 1.24rem + 2px);
+  }
 }
 
 @media (max-width: 520px) {

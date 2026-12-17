@@ -260,19 +260,23 @@ async function logout(): Promise<void> {
 
 <template>
   <main class="settings-view">
-    <header v-if="showSectionIndex || !compactSettings" class="settings-view__header">
-      <button class="text-button" type="button" @click="router.push({ name: 'private' })">← 返回我的资产</button>
-      <span class="settings-view__eyebrow">SITE SETTINGS</span>
-      <h1>站点设置</h1>
-      <p>管理公开资料、联系方式与频道标签，以及简历和投稿链接的分享方式。</p>
-    </header>
-    <header v-else class="settings-view__header settings-view__header--detail">
-      <button class="text-button" type="button" @click="returnToSectionIndex">← 站点设置</button>
-    </header>
+    <button
+      v-if="compactSettings && !showSectionIndex"
+      class="text-button"
+      type="button"
+      @click="returnToSectionIndex"
+    >← 站点设置</button>
+    <button v-else class="text-button" type="button" @click="router.push({ name: 'private' })">← 返回我的资产</button>
 
-    <div v-if="ownerAuthenticated && profile" class="settings-layout">
-      <aside v-if="!compactSettings" class="settings-layout__sidebar">
+    <div class="settings-layout">
+      <div v-if="showSectionIndex || !compactSettings" class="settings-layout__sidebar">
+        <header class="settings-view__header">
+          <span class="settings-view__eyebrow">SITE SETTINGS</span>
+          <h1>站点设置</h1>
+          <p v-if="compactSettings">管理公开资料、联系方式与频道标签，以及简历和投稿链接的分享方式。</p>
+        </header>
         <SettingsNavigation
+          v-if="ownerAuthenticated && profile && !compactSettings"
           variant="sidebar"
           :active-section="activeSection"
           :dirty-sections="dirtySections"
@@ -280,9 +284,9 @@ async function logout(): Promise<void> {
           @select="selectSection"
           @logout="logout"
         />
-      </aside>
+      </div>
 
-      <form class="settings-layout__content" novalidate @submit.prevent="save">
+      <form v-if="ownerAuthenticated && profile" class="settings-layout__content" novalidate @submit.prevent="save">
         <SettingsNavigation
           v-if="showSectionIndex"
           variant="list"
@@ -350,32 +354,26 @@ async function logout(): Promise<void> {
           </div>
         </Transition>
       </form>
-    </div>
-
-    <div v-else-if="waitingForAccess" class="settings-view__loading">
-      <JournalLoading
-        variant="reading"
-        :label="authenticationChecked ? '正在读取公开资料…' : '正在确认管理会话…'"
-      />
+      <div v-else-if="waitingForAccess" class="settings-view__loading">
+        <JournalLoading
+          variant="reading"
+          :label="authenticationChecked ? '正在读取公开资料…' : '正在确认管理会话…'"
+        />
+      </div>
     </div>
   </main>
 </template>
 
 <style scoped>
 .settings-view {
-  --settings-sidebar-width: 12.5rem;
-  --settings-layout-gap: 2.5rem;
-
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 1.5rem;
-  width: min(
-    calc(100% - (var(--page-gutter) * 2)),
-    calc(var(--settings-sidebar-width) + var(--settings-layout-gap) + var(--editor-width))
-  );
+  width: min(calc(100% - (var(--page-gutter) * 2)), 87.5rem);
   min-height: 100%;
   margin: 0 auto;
-  padding: 1.3rem 0 4rem;
+  padding: 1.5rem 0;
 }
 
 .settings-view__header {
@@ -384,17 +382,13 @@ async function logout(): Promise<void> {
   gap: 0.25rem;
 }
 
-.settings-view__header .text-button {
-  margin-bottom: 1rem;
+.settings-view > .text-button {
+  justify-self: start;
   color: var(--text-muted);
 }
 
-.settings-view__header .text-button:hover {
+.settings-view > .text-button:hover {
   color: var(--text-primary);
-}
-
-.settings-view__header--detail .text-button {
-  margin-bottom: 0;
 }
 
 .settings-view__eyebrow {
@@ -419,20 +413,33 @@ async function logout(): Promise<void> {
 
 .settings-layout {
   display: grid;
-  grid-template-columns: var(--settings-sidebar-width) minmax(0, 1fr);
+  grid-template-columns: clamp(10rem, 16vw, 13.5rem) minmax(0, 1fr);
   align-items: start;
-  gap: var(--settings-layout-gap);
+  gap: clamp(1.5rem, 3vw, 2.5rem);
 }
 
 .settings-layout__sidebar {
   position: sticky;
   top: 1.3rem;
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 800px) {
+  .settings-view__header {
+    align-content: center;
+    min-height: 4.75rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
 }
 
 .settings-layout__content {
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 1.5rem;
+  gap: 1rem;
 }
 
 .settings-savebar {
@@ -489,15 +496,16 @@ async function logout(): Promise<void> {
 @media (max-width: 799px) {
   .settings-view {
     gap: 1.1rem;
-    padding-top: 0.9rem;
-  }
-
-  .settings-view__header .text-button {
-    margin-bottom: 0.6rem;
+    padding: 0.9rem 0 4rem;
   }
 
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
+    gap: 1.1rem;
+  }
+
+  .settings-layout__sidebar {
+    position: static;
   }
 
   .settings-layout__content {
