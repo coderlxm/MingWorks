@@ -205,9 +205,6 @@ onMounted(() => {
 
 <style scoped>
 .link-settings__badge {
-  padding: 0.28rem 0.6rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
   color: var(--accent-strong);
   font-size: 0.7rem;
   font-weight: 700;
@@ -244,10 +241,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 0.8rem;
-  padding-left: 0.75rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface-page);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .link-settings__url > span {
@@ -260,9 +254,7 @@ onMounted(() => {
 
 .link-settings__url .button {
   flex: none;
-  border-width: 0 0 0 1px;
-  border-color: var(--border-strong);
-  border-radius: 0 7px 7px 0;
+  color: var(--accent-strong);
 }
 
 .link-settings__system-share {
@@ -275,20 +267,18 @@ onMounted(() => {
   gap: 0.45rem;
   width: 10rem;
   margin: 0;
-  padding: 0.7rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: #fff;
 }
 
 .link-settings__qr img {
   display: block;
   width: 100%;
   aspect-ratio: 1;
+  padding: 0.7rem;
+  background: #fff;
 }
 
 .link-settings__qr figcaption {
-  color: #72716c;
+  color: var(--text-muted);
   font-size: 0.68rem;
 }
 
@@ -306,46 +296,29 @@ onMounted(() => {
 .link-settings__lifetime {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 1.5rem;
   margin: 0;
-  padding: 0.2rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-page);
+  padding: 0;
+  border: 0;
 }
 
 .link-settings__choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
   cursor: pointer;
+  font-size: 0.82rem;
 }
 
 .link-settings__choice input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.link-settings__choice span {
-  display: inline-flex;
-  min-height: 1.85rem;
-  align-items: center;
-  justify-content: center;
-  padding: 0.35rem 0.75rem;
-  border-radius: 7px;
-  color: var(--text-muted);
-  font-size: 0.74rem;
-  white-space: nowrap;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .link-settings__choice input:checked + span {
-  background: var(--surface-card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
   color: var(--accent-strong);
   font-weight: 700;
-}
-
-.link-settings__choice input:focus-visible + span {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
 }
 
 .link-settings__lifetime:disabled .link-settings__choice {

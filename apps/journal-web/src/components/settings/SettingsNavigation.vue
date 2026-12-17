@@ -88,7 +88,6 @@ const groupedSections = settingsGroups.map(group => ({
 }
 
 .settings-nav__group-label {
-  padding: 0 0.75rem;
   color: var(--text-muted);
   font-size: 0.66rem;
   font-weight: 700;
@@ -104,23 +103,22 @@ const groupedSections = settingsGroups.map(group => ({
 }
 
 .settings-nav__item {
+  position: relative;
   display: flex;
   width: 100%;
   min-height: 2.5rem;
   align-items: center;
   gap: 0.65rem;
-  padding: 0.45rem 0.75rem;
+  padding: 0.45rem 0;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   text-align: left;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: color 140ms ease;
 }
 
 .settings-nav__item:hover:not(:disabled) {
-  background: var(--surface-muted);
   color: var(--text-primary);
 }
 
@@ -131,8 +129,16 @@ const groupedSections = settingsGroups.map(group => ({
 
 .settings-nav__item--active,
 .settings-nav__item--active:hover:not(:disabled) {
-  background: var(--accent-soft);
   color: var(--accent-strong);
+}
+
+.settings-nav__item--active::before {
+  content: '';
+  position: absolute;
+  left: -0.75rem;
+  height: 1.1rem;
+  width: 2px;
+  background: currentColor;
 }
 
 .settings-nav__item--danger:hover:not(:disabled) {
@@ -186,16 +192,8 @@ const groupedSections = settingsGroups.map(group => ({
   gap: 1.25rem;
 }
 
-.settings-nav--list .settings-nav__group-label {
-  padding: 0 0.2rem;
-}
-
 .settings-nav--list .settings-nav__list {
   gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--surface-card);
 }
 
 .settings-nav--list li + li {
@@ -205,8 +203,7 @@ const groupedSections = settingsGroups.map(group => ({
 .settings-nav--list .settings-nav__item {
   min-height: 3.6rem;
   gap: 0.8rem;
-  padding: 0.7rem 0.95rem;
-  border-radius: 0;
+  padding: 0.7rem 0;
   color: var(--text-primary);
 }
 

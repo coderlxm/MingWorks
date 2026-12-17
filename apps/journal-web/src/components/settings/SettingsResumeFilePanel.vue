@@ -120,22 +120,17 @@ function requestDelete(): void {
 
 .resume-file__icon {
   display: grid;
-  width: 2.6rem;
-  height: 2.6rem;
   place-items: center;
-  border-radius: 10px;
-  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 
 .resume-file__icon--empty {
-  background: var(--surface-muted);
   color: var(--text-muted);
 }
 
 .resume-file__icon svg {
-  width: 1.15rem;
-  height: 1.15rem;
+  width: 1.5rem;
+  height: 1.5rem;
 }
 
 .resume-file__copy {

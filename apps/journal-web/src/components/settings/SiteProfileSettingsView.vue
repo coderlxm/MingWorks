@@ -271,7 +271,6 @@ async function logout(): Promise<void> {
     <div class="settings-layout">
       <div v-if="showSectionIndex || !compactSettings" class="settings-layout__sidebar">
         <header class="settings-view__header">
-          <span class="settings-view__eyebrow">SITE SETTINGS</span>
           <h1>站点设置</h1>
           <p v-if="compactSettings">管理公开资料、联系方式与频道标签，以及简历和投稿链接的分享方式。</p>
         </header>
@@ -391,17 +390,11 @@ async function logout(): Promise<void> {
   color: var(--text-primary);
 }
 
-.settings-view__eyebrow {
-  color: var(--accent-strong);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.17em;
-}
-
 .settings-view__header h1 {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 1.55rem;
+  font-size: 1.45rem;
+  line-height: 1.5;
 }
 
 .settings-view__header p {
@@ -426,9 +419,12 @@ async function logout(): Promise<void> {
 }
 
 @media (min-width: 800px) {
+  .settings-layout__sidebar {
+    gap: 2rem;
+  }
+
   .settings-view__header {
-    align-content: center;
-    min-height: 4.75rem;
+    min-height: 3.25rem;
     padding-bottom: 1rem;
     border-bottom: 1px solid var(--border-subtle);
   }
@@ -444,17 +440,24 @@ async function logout(): Promise<void> {
 
 .settings-savebar {
   position: sticky;
-  bottom: 0.9rem;
+  bottom: 0;
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 1rem;
-  padding: 0.65rem 0.7rem 0.65rem 1rem;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-card);
-  background: color-mix(in srgb, var(--surface-card) 92%, transparent);
-  box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 10%);
-  backdrop-filter: blur(12px);
+  padding: 1rem 0;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-page);
+}
+
+.settings-savebar .button--quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.settings-savebar .button--quiet:hover {
+  color: var(--text-primary);
 }
 
 .settings-savebar__status {
@@ -517,7 +520,7 @@ async function logout(): Promise<void> {
   .settings-savebar {
     flex-wrap: wrap;
     gap: 0.55rem;
-    padding: 0.7rem;
+    padding: 0.7rem 0;
   }
 
   .settings-savebar__status {

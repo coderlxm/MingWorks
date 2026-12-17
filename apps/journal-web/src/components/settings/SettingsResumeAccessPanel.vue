@@ -195,9 +195,6 @@ function save(): void {
 
 <style scoped>
 .resume-access__current {
-  padding: 0.28rem 0.6rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
   color: var(--accent-strong);
   font-size: 0.7rem;
   font-weight: 700;
@@ -207,7 +204,7 @@ function save(): void {
 .resume-access__options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
+  gap: 0.75rem 1.5rem;
 }
 
 .resume-access__option {
@@ -215,20 +212,13 @@ function save(): void {
   min-width: 0;
   align-items: flex-start;
   gap: 0.6rem;
-  padding: 0.75rem 0.8rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  padding: 0.5rem 0;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.resume-access__option:hover {
-  border-color: var(--border-strong);
-}
-
-.resume-access__option:has(input:checked) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.resume-access__option:hover strong,
+.resume-access__option:has(input:checked) strong {
+  color: var(--accent-strong);
 }
 
 .resume-access__option:has(input:disabled) {
@@ -261,7 +251,7 @@ function save(): void {
   display: grid;
   gap: 0.6rem;
   padding-top: 1rem;
-  border-top: 1px dashed var(--border-subtle);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .resume-access__detail input {
@@ -285,28 +275,26 @@ function save(): void {
 .resume-access__presets {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 0.25rem 1.25rem;
 }
 
 .resume-access__preset {
   min-height: 2.2rem;
-  padding: 0 0.9rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: var(--surface-card);
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   font-size: 0.76rem;
 }
 
 .resume-access__preset:hover:not(:disabled) {
-  border-color: var(--accent);
   color: var(--accent-strong);
 }
 
 .resume-access__preset--active {
   border-color: var(--accent);
-  background: var(--accent-soft);
   color: var(--accent-strong);
   font-weight: 650;
 }

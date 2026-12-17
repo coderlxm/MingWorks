@@ -24,18 +24,21 @@ const titleId = useId();
   display: grid;
   grid-template-columns: var(--settings-columns, minmax(0, 1fr));
   min-width: 0;
-  gap: 1rem;
+  gap: 1.5rem;
 }
 
 .settings-section__header {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   grid-column: 1 / -1;
-  gap: 0.3rem;
+  gap: 0.4rem 1rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .settings-section__header h2 {
+  flex: none;
   margin: 0;
   font-family: var(--font-serif);
   font-size: 1.2rem;
@@ -49,9 +52,46 @@ const titleId = useId();
 }
 
 @media (min-width: 800px) {
-  .settings-section__header {
-    align-content: center;
-    min-height: 4.75rem;
+  .settings-section {
+    gap: 2rem clamp(1.5rem, 3vw, 3rem);
   }
+
+  .settings-section__header {
+    min-height: 3.25rem;
+  }
+
+  .settings-section__header h2 {
+    font-size: 1.45rem;
+    line-height: 1.5;
+  }
+}
+</style>
+
+<style>
+.settings-section :is(input:not([type='radio'], [type='checkbox']), textarea) {
+  border-color: color-mix(in srgb, var(--border-strong) 50%, transparent);
+  border-radius: 5px;
+  background: var(--surface-card);
+}
+
+.settings-section :is(input, textarea):hover {
+  border-color: var(--border-strong);
+}
+
+.settings-section :is(input, textarea):focus {
+  border-color: var(--accent);
+}
+
+.settings-section :is(input, textarea)[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.settings-section .button--quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.settings-section .button--quiet:hover:not(:disabled) {
+  background: var(--surface-muted);
 }
 </style>

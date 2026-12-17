@@ -76,7 +76,7 @@ function updateText(
 
 <template>
   <SettingsSection title="联系方式" description="启用的联系方式会展示在「关于我」页面，访客可以直接跳转或复制。">
-    <SettingsCard flush>
+    <SettingsCard>
       <ul class="contact-list">
         <li
           v-for="item in props.contactItems"
@@ -146,7 +146,11 @@ function updateText(
 .contact-row {
   display: grid;
   gap: 0.9rem;
-  padding: 1rem 1.15rem;
+  padding-block: 1.15rem;
+}
+
+.contact-row:first-child {
+  padding-top: 0;
 }
 
 .contact-row + .contact-row {
@@ -204,10 +208,6 @@ function updateText(
 }
 
 @media (max-width: 599px) {
-  .contact-row {
-    padding: 0.9rem 0.95rem;
-  }
-
   .contact-row__fields {
     grid-template-columns: minmax(0, 1fr);
   }

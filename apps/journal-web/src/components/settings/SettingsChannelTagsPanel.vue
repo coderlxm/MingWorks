@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Close } from '@element-plus/icons-vue';
+import { ArrowDown, ArrowUp, Close } from '@element-plus/icons-vue';
 import { reactive } from 'vue';
 import type { ChannelTags, JournalChannel } from '../../types';
 import { showMessage } from '../../utils/message';
@@ -85,7 +85,6 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
     <SettingsCard
       v-for="group in channelTagGroups"
       :key="group.key"
-      class="channel-tags__card"
       :title="`${group.label}频道`"
     >
       <template #aside>
@@ -96,26 +95,26 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
         <li
           v-for="(tag, index) in channelTags[group.key]"
           :key="tag"
-          class="channel-tags__chip"
+          class="channel-tags__row"
         >
           <span class="channel-tags__order">{{ index + 1 }}</span>
           <span class="channel-tags__name" :title="tag">{{ tag }}</span>
           <span class="channel-tags__actions">
             <button
               type="button"
-              :aria-label="`向前移动${tag}`"
+              :aria-label="`上移${tag}`"
               :disabled="props.disabled || index === 0"
               @click="moveChannelTag(group.key, index, -1)"
             >
-              <ArrowLeft aria-hidden="true" />
+              <ArrowUp aria-hidden="true" />
             </button>
             <button
               type="button"
-              :aria-label="`向后移动${tag}`"
+              :aria-label="`下移${tag}`"
               :disabled="props.disabled || index === channelTags[group.key].length - 1"
               @click="moveChannelTag(group.key, index, 1)"
             >
-              <ArrowRight aria-hidden="true" />
+              <ArrowDown aria-hidden="true" />
             </button>
             <button
               class="channel-tags__remove"
@@ -162,73 +161,58 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
 }
 
 .channel-tags__list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.channel-tags__chip {
-  display: inline-flex;
-  max-width: 100%;
-  min-height: 2.1rem;
+.channel-tags__row {
+  display: flex;
+  min-height: 2.65rem;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.25rem 0.2rem 0.3rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: var(--surface-page);
+  gap: 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .channel-tags__order {
-  display: inline-grid;
-  width: 1.35rem;
-  height: 1.35rem;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--surface-card);
   color: var(--text-muted);
-  font-size: 0.64rem;
+  font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
 
 .channel-tags__name {
   min-width: 0;
   overflow: hidden;
-  font-size: 0.76rem;
+  font-size: 0.84rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .channel-tags__actions {
   display: inline-flex;
+  margin-left: auto;
   flex: none;
   align-items: center;
 }
 
 .channel-tags__actions button {
   display: inline-grid;
-  width: 1.6rem;
-  height: 1.6rem;
+  width: 2rem;
+  height: 2rem;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 50%;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 
 .channel-tags__actions svg {
-  width: 0.72rem;
-  height: 0.72rem;
+  width: 0.85rem;
+  height: 0.85rem;
 }
 
 .channel-tags__actions button:hover:not(:disabled) {
-  background: var(--surface-card);
   color: var(--accent-strong);
 }
 
@@ -259,6 +243,7 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
 
 .channel-tags__input-row .button {
   flex: none;
+  color: var(--accent-strong);
 }
 
 @container (min-width: 60rem) {
@@ -266,17 +251,5 @@ function moveChannelTag(channel: ChannelTagKey, index: number, offset: -1 | 1): 
     --settings-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .channel-tags__card {
-    display: grid;
-    grid-template-rows: auto 1fr;
-  }
-
-  .channel-tags__list {
-    align-content: start;
-  }
-
-  .channel-tags__input-row {
-    align-self: end;
-  }
 }
 </style>
