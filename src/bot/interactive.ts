@@ -460,7 +460,8 @@ export function registerInteractiveHandlers(bot: Telegraf): void {
     try {
       const summary = await runAvFetchOnce(bot, { forceResend, healthNotify: false });
       await ctx.reply(
-        `检查完成：新增 ${summary.pushed} 条，已跳过 ${summary.skipped} 条。`,
+        `检查完成：新增 ${summary.pushed} 条，已跳过 ${summary.skipped} 条。` +
+          (summary.failedTargets ? `失败目标 ${summary.failedTargets} 个。` : ''),
         { parse_mode: 'HTML' }
       );
     } catch (e) {
@@ -520,7 +521,8 @@ export function registerInteractiveHandlers(bot: Telegraf): void {
             skipBatchTargetDelay: true,
           });
           await ctx.reply(
-            `立即检查完成：新增 ${summary.pushed} 条，已跳过 ${summary.skipped} 条。`,
+            `立即检查完成：新增 ${summary.pushed} 条，已跳过 ${summary.skipped} 条。` +
+              (summary.failedTargets ? `失败目标 ${summary.failedTargets} 个。` : ''),
             { parse_mode: 'HTML' }
           );
         } catch (e) {

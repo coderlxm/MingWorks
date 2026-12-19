@@ -1,7 +1,22 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+const javbusBaseUrl = (process.env.JAVBUS_BASE_URL ?? 'https://www.javbus.com').trim().replace(/\/+$/, '');
+let parsedJavbusUrl: URL;
+try {
+  parsedJavbusUrl = new URL(javbusBaseUrl);
+} catch {
+  throw new Error('JAVBUS_BASE_URL must be a valid HTTP or HTTPS URL.');
+}
+if (!['http:', 'https:'].includes(parsedJavbusUrl.protocol) || !/^https?:\/\//i.test(javbusBaseUrl)) {
+  throw new Error('JAVBUS_BASE_URL must start with http:// or https://.');
+}
+if (/[?#]/.test(parsedJavbusUrl.href)) {
+  throw new Error('JAVBUS_BASE_URL must not contain a query or fragment.');
+}
+
 export const config = {
+  javbusBaseUrl,
   tgToken: process.env.TG_TOKEN || '',
   tgChatId: process.env.TG_CHAT_ID || '',
   qweatherApiKey: process.env.QWEATHER_API_KEY || '',

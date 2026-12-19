@@ -1,5 +1,4 @@
 import OpenAI from 'openai';
-import Parser from 'rss-parser';
 import type { Telegraf } from 'telegraf';
 import { DEEPSEEK_TASK_MODELS } from '../../ai/models.js';
 import { createBot } from '../../bot/createBot.js';
@@ -19,36 +18,21 @@ import {
   findPushBatchHistory,
   findPushHistory,
   findTrackedTargets,
+  hasPushHistory,
   markAvSourceRecovered,
   markCoverSent,
   updateAvSourceLastAlertAt,
   upsertAvSourceDown,
   type TrackedTarget
 } from './avRepository.js';
-import {
-  parseAvContent,
-  pickBestMagnet,
-} from './avContentParser.js';
-
-interface FeedItemLike {
-  guid?: string;
-  id?: string;
-  link?: string;
-  title?: string;
-  pubDate?: string;
-  content?: string;
-  description?: string;
-}
+import { pickBestMagnet, type JavbusListItem } from './avContentParser.js';
+import { fetchJavbusList, fetchJavbusDetail, fetchJavbusMagnets, JavbusSourceError } from './javbusClient.js';
 
 export interface AvFetchSummary {
   pushed: number;
   skipped: number;
   checkedTargets: number;
-}
-
-interface TargetRunSummary {
-  pushed: number;
-  skipped: number;
+  failedTargets: number;
 }
 
 interface RunAvFetchOptions {
@@ -59,44 +43,48 @@ interface RunAvFetchOptions {
   skipBatchTargetDelay?: boolean;
 }
 
-const parser = new Parser();
 const AV_LABEL_FETCH_LIMIT = 30;
 const AV_LABEL_SUMMARY_TOPK = 10;
 const AV_SOURCE_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const LABEL_DELAY_MIN_MS = 5000;
 const LABEL_DELAY_MAX_MS = 10000;
 
-function pickItemGuid(item: FeedItemLike): string | null {
-  const guid = item.guid || item.id || item.link || item.title;
-  if (!guid) return null;
-  return String(guid).trim() || null;
-}
+const activeTargets = new Set<number>();
 
-function toBatchDate(item: FeedItemLike, releaseDate: string | null): string {
-  if (releaseDate && releaseDate.trim()) {
-    return releaseDate.trim();
-  }
-  if (item.pubDate) {
-    const date = new Date(item.pubDate);
-    if (!Number.isNaN(date.getTime())) {
-      return date.toISOString().slice(0, 10);
+function cleanTitle({ title, code }: JavbusListItem): string {
+  const subtitle = /^(?:\[|【|（|\()(?:中字|中文字幕|中文|字幕|中字幕|含中字)(?:\]|】|）|\))\s*/;
+  let value = title.trim().replace(subtitle, '');
+  if (value.startsWith(code)) {
+    const rest = value.slice(code.length);
+    if (!rest || /^[\s:：\[【（(]/.test(rest)) {
+      value = rest.replace(/^[\s:：]+/, '').replace(subtitle, '');
     }
   }
-  return new Date().toISOString().slice(0, 10);
+  return value || '未知标题';
 }
 
-function getErrorType(error: unknown): string {
-  if (!(error instanceof Error)) return 'UnknownError';
-  const message = error.message || '';
-  if (message.includes('Status code 503')) return 'HTTP_503';
-  if (message.includes('Status code 404')) return 'HTTP_404';
-  if (message.includes('timed out')) return 'Timeout';
-  return error.name || 'Error';
+function latestDate(items: JavbusListItem[]): string {
+  return items.reduce((latest, item) =>
+    item.releaseDate && item.releaseDate > latest ? item.releaseDate : latest, '');
 }
 
-function getErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  return error.message || error.name || 'Unknown error';
+function starCandidates(target: TrackedTarget, items: JavbusListItem[], forceResend: boolean): JavbusListItem[] {
+  if (!items.length || forceResend || !hasPushHistory(target.id)) return items.slice(0, 1);
+
+  const history = items.map(item => findPushHistory(target.id, item.code));
+  const boundary = history.findIndex(Boolean);
+  if (boundary < 0) {
+    console.warn(`[av_update] [${buildAvTargetRoute(target.target_type, target.target_id)}] 首页与推送历史无交集，仅取首条`);
+    return items.slice(0, 1);
+  }
+  if (boundary === 0) return history[0]?.cover_sent === 0 ? items.slice(0, 1) : [];
+
+  // 日期基准取整页历史，扫描边界只取首次命中。先发靠近边界的作品，下一轮才能继续。
+  const maxPushedDate = latestDate(items.filter((_, index) => history[index]));
+  return items.slice(0, boundary)
+    .filter(item => !item.releaseDate || item.releaseDate >= maxPushedDate)
+    .reverse()
+    .slice(0, 5);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -115,6 +103,7 @@ async function translateAvTitle(title: string): Promise<string | null> {
 
   const openai = new OpenAI({
     baseURL: 'https://api.deepseek.com',
+    maxRetries: 0,
     apiKey: config.deepseekApiKey
   });
 
@@ -125,17 +114,13 @@ async function translateAvTitle(title: string): Promise<string | null> {
     title
   ].join('\n');
 
-  try {
-    const completion = await openai.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: DEEPSEEK_TASK_MODELS.writing,
-    });
-    const output = completion.choices[0]?.message?.content?.trim();
-    return output || null;
-  } catch (error) {
-    console.error('Failed to translate AV title with DeepSeek:', error);
-    return null;
-  }
+  const completion = await openai.chat.completions.create({
+    messages: [{ role: 'user', content: prompt }],
+    model: DEEPSEEK_TASK_MODELS.writing,
+  });
+  const output = completion.choices[0]?.message?.content?.trim();
+  if (!output) throw new Error('DeepSeek returned an empty AV title.');
+  return output;
 }
 
 async function translateLabelTitlesBatch(titles: string[]): Promise<string[]> {
@@ -146,6 +131,7 @@ async function translateLabelTitlesBatch(titles: string[]): Promise<string[]> {
 
   const openai = new OpenAI({
     baseURL: 'https://api.deepseek.com',
+    maxRetries: 0,
     apiKey: config.deepseekApiKey
   });
 
@@ -196,7 +182,7 @@ export async function runAvFetchOnce(
 ): Promise<AvFetchSummary> {
   const targets = options.targets ?? findTrackedTargets();
   const forceResend = options.forceResend === true;
-  const healthNotify = options.healthNotify !== false;
+  const healthNotify = options.healthNotify === true && options.targets === undefined;
   const avSendMode = options.avSendMode ?? 'gallery';
   const skipBatchTargetDelay = options.skipBatchTargetDelay === true;
   let senderInstance = bot ?? null;
@@ -209,179 +195,87 @@ export async function runAvFetchOnce(
     return senderInstance;
   }
 
-  async function processStarTarget(target: TrackedTarget): Promise<TargetRunSummary> {
-    const startedAt = Date.now();
-    const route = buildAvTargetRoute(target.target_type, target.target_id);
-    let pushed = 0;
-    let skipped = 0;
+  const summary: AvFetchSummary = { pushed: 0, skipped: 0, checkedTargets: targets.length, failedTargets: 0 };
+  const sourceFailures: TargetFailure[] = [];
+  let sourceSuccesses = 0;
+  let skippedByLock = 0;
 
-    console.log(`[av_update] [${route}] start`);
-    const rssStartedAt = Date.now();
-    const feed = await parser.parseURL(`http://localhost:1200/${route}`);
-    console.log(`[av_update] [${route}] rss=${Date.now() - rssStartedAt}ms`);
-    const recentItems = (feed.items || []).slice(0, 1) as FeedItemLike[];
-
-    for (const item of recentItems) {
-      const itemGuid = pickItemGuid(item);
-      if (!itemGuid) {
-        skipped += 1;
-        continue;
+  async function processStarTarget(target: TrackedTarget, items: JavbusListItem[]): Promise<void> {
+    const candidates = starCandidates(target, items, forceResend);
+    if (!candidates.length && items.length) summary.skipped++;
+    for (const item of candidates) {
+      const detail = await fetchJavbusDetail(item.link);
+      if (detail.metadata.code && detail.metadata.code !== item.code) {
+        throw new JavbusSourceError('ParseError', `列表番号 ${item.code} 与详情番号 ${detail.metadata.code} 不一致`);
       }
-
-      const history = findPushHistory(target.id, itemGuid);
-      if (!forceResend && history && history.cover_sent === 1) {
-        skipped += 1;
-        continue;
-      }
-
-      // Parse HTML content with cheerio
-      const parseStartedAt = Date.now();
-      const htmlContent = item.content || item.description || '';
-      const parsed = parseAvContent(htmlContent);
-      console.log(`[av_update] [${route}] parse=${Date.now() - parseStartedAt}ms`);
-
-      const title = item.title?.trim() || '未知标题';
-      const translateStartedAt = Date.now();
-      const translatedTitle = await translateAvTitle(title);
-      console.log(`[av_update] [${route}] translate=${Date.now() - translateStartedAt}ms`);
-
-      // 仅保留规则选磁力，去掉额外 AI 调用
-      const bestMagnet = pickBestMagnet(parsed.magnets);
-
+      const magnets = detail.ajaxParams ? await fetchJavbusMagnets(item.link, detail.ajaxParams) : [];
+      const title = cleanTitle(item);
       const message = formatAvUpdateMessage({
         targetName: target.name,
         targetType: target.target_type,
         title,
-        translatedTitle,
-        pubDate: item.pubDate?.trim() || null,
-        link: item.link?.trim() || null,
-        code: parsed.metadata.code,
-        maker: parsed.metadata.maker,
-        genres: parsed.metadata.genres,
-        bestMagnet,
+        translatedTitle: await translateAvTitle(title),
+        pubDate: item.releaseDate,
+        link: item.link,
+        code: item.code,
+        maker: detail.metadata.maker,
+        genres: detail.metadata.genres,
+        bestMagnet: pickBestMagnet(magnets),
       });
 
-      const coverUrl = parsed.coverUrl;
-      const sendStartedAt = Date.now();
+      const history = findPushHistory(target.id, item.code);
       const coverSent = await sendAvUpdate({
         message,
-        coverUrl,
-        sampleUrls: parsed.sampleImages,
+        coverUrl: detail.coverUrl,
+        sampleUrls: detail.sampleImages,
         mode: avSendMode,
       }, getSender());
-      console.log(`[av_update] [${route}] send=${Date.now() - sendStartedAt}ms`);
-
-      if (!history) {
-        createPushHistory(target.id, itemGuid, coverSent || !coverUrl);
-      } else if (coverSent || !coverUrl) {
-        markCoverSent(history.id);
-      }
-
-      pushed += 1;
+      const complete = coverSent || !detail.coverUrl;
+      if (!history && !forceResend) createPushHistory(target.id, item.code, complete);
+      else if (history?.cover_sent === 0 && complete) markCoverSent(history.id);
+      summary.pushed++;
     }
-
-    console.log(
-      `[av_update] [${route}] done total=${Date.now() - startedAt}ms pushed=${pushed} skipped=${skipped}`
-    );
-    return { pushed, skipped };
   }
 
-  async function processLabelTarget(target: TrackedTarget): Promise<TargetRunSummary> {
-    const startedAt = Date.now();
-    const route = buildAvTargetRoute(target.target_type, target.target_id);
-    let pushed = 0;
-    let skipped = 0;
-
-    console.log(`[av_update] [${route}] start`);
-    const rssStartedAt = Date.now();
-    const feed = await parser.parseURL(`http://localhost:1200/${route}`);
-    console.log(`[av_update] [${route}] rss=${Date.now() - rssStartedAt}ms`);
-    const recentItems = (feed.items || []).slice(0, AV_LABEL_FETCH_LIMIT) as FeedItemLike[];
-
-    const parsedItems = recentItems.map((item) => {
-      const parseStartedAt = Date.now();
-      const htmlContent = item.content || item.description || '';
-      const parsed = parseAvContent(htmlContent);
-      console.log(`[av_update] [${route}] parse=${Date.now() - parseStartedAt}ms`);
-      const guid = pickItemGuid(item);
-      const title = item.title?.trim() || '未知标题';
-      const batchDate = toBatchDate(item, parsed.metadata.releaseDate);
-      return {
-        guid,
-        title,
-        link: item.link?.trim() || null,
-        batchDate,
-      };
-    }).filter((item) => item.guid);
-
-    if (parsedItems.length === 0) {
-      skipped += AV_LABEL_FETCH_LIMIT;
-      console.log(
-        `[av_update] [${route}] done total=${Date.now() - startedAt}ms pushed=${pushed} skipped=${skipped}`
-      );
-      return { pushed, skipped };
+  async function processLabelTarget(target: TrackedTarget, items: JavbusListItem[]): Promise<void> {
+    const recent = items.slice(0, AV_LABEL_FETCH_LIMIT);
+    const latestBatchDate = latestDate(recent);
+    if (!latestBatchDate) {
+      summary.skipped += recent.length;
+      return;
     }
-
-    const effectiveItems = forceResend
-      ? parsedItems
-      : parsedItems.filter((item) => !findPushHistory(target.id, item.guid as string));
-    skipped += parsedItems.length - effectiveItems.length;
-
-    if (effectiveItems.length === 0) {
-      console.log(
-        `[av_update] [${route}] done total=${Date.now() - startedAt}ms pushed=${pushed} skipped=${skipped}`
-      );
-      return { pushed, skipped };
-    }
-
-    const latestBatchDate = effectiveItems[0].batchDate;
-    const latestBatchItems = effectiveItems.filter((item) => item.batchDate === latestBatchDate);
     const dedupeKey = `javbus:${target.target_type}:${target.target_id}:${latestBatchDate}`;
+    const latest = recent.filter(item => item.releaseDate === latestBatchDate);
     if (!forceResend && findPushBatchHistory(dedupeKey)) {
-      skipped += latestBatchItems.length;
-      console.log(
-        `[av_update] [${route}] done total=${Date.now() - startedAt}ms pushed=${pushed} skipped=${skipped}`
-      );
-      return { pushed, skipped };
+      summary.skipped += latest.length;
+      return;
     }
+    const batch = latest.filter(item => forceResend || !findPushHistory(target.id, item.code));
+    summary.skipped += latest.length - batch.length;
+    if (!batch.length) return;
 
-    const visibleItems = latestBatchItems.slice(0, AV_LABEL_SUMMARY_TOPK);
-    const translateStartedAt = Date.now();
-    const translatedTitles = await translateLabelTitlesBatch(visibleItems.map((item) => item.title));
-    console.log(`[av_update] [${route}] translate=${Date.now() - translateStartedAt}ms`);
-    const summaryItems = visibleItems.map((item, index) => ({
-      title: translatedTitles[index] || '未知标题',
-      link: item.link,
-    }));
-    const summaryMessage = formatAvLabelSummaryMessage({
+    const visible = batch.slice(0, AV_LABEL_SUMMARY_TOPK);
+    const titles = await translateLabelTitlesBatch(visible.map(cleanTitle));
+    const message = formatAvLabelSummaryMessage({
       targetName: target.name,
       targetType: target.target_type,
       latestDate: latestBatchDate,
-      totalNewCount: latestBatchItems.length,
-      items: summaryItems,
-      remainingCount: Math.max(0, latestBatchItems.length - summaryItems.length),
+      totalNewCount: batch.length,
+      items: visible.map((item, index) => ({
+        title: `${item.code} ${titles[index] || '未知标题'}`,
+        link: item.link,
+      })),
+      remainingCount: batch.length - visible.length,
       targetLink: buildAvTargetUrl(target.target_type, target.target_id),
     });
-
-    const sendStartedAt = Date.now();
-    await sendTelegramMessage(summaryMessage, getSender());
-    console.log(`[av_update] [${route}] send=${Date.now() - sendStartedAt}ms`);
-
-    latestBatchItems.forEach((item) => {
-      const history = findPushHistory(target.id, item.guid as string);
-      if (!history) {
-        createPushHistory(target.id, item.guid as string, true);
-      } else {
-        markCoverSent(history.id);
-      }
-    });
+    await sendTelegramMessage(message, getSender());
+    for (const item of batch) {
+      const history = findPushHistory(target.id, item.code);
+      if (history) markCoverSent(history.id);
+      else createPushHistory(target.id, item.code, true);
+    }
     createPushBatchHistory(dedupeKey);
-
-    pushed += latestBatchItems.length;
-    console.log(
-      `[av_update] [${route}] done total=${Date.now() - startedAt}ms pushed=${pushed} skipped=${skipped}`
-    );
-    return { pushed, skipped };
+    summary.pushed += batch.length;
   }
 
   function markSourceUp(sourceKey: string): void {
@@ -415,35 +309,51 @@ export async function runAvFetchOnce(
     updateAvSourceLastAlertAt(sourceKey);
   }
 
-  async function processTargetWithHealth(
-    target: TrackedTarget
-  ): Promise<{ summary: TargetRunSummary; failure: TargetFailure | null }> {
+  async function processTargetWithHealth(target: TrackedTarget): Promise<void> {
     const route = buildAvTargetRoute(target.target_type, target.target_id);
     const sourceKey = `javbus:${target.target_type}:${target.target_id}`;
+    if (activeTargets.has(target.id)) {
+      skippedByLock++;
+      console.log(`[av_update] [${route}] already running, skipped`);
+      summary.skipped++;
+      return;
+    }
+    activeTargets.add(target.id);
+    let sourceOk = false;
+    let failed = false;
     try {
-      const result = isAvBatchTarget(target.target_type)
-        ? await processLabelTarget(target)
-        : await processStarTarget(target);
-      markSourceUp(sourceKey);
-      return { summary: result, failure: null };
+      try {
+        const { items } = await fetchJavbusList(target.target_type, target.target_id);
+        sourceOk = true;
+        if (isAvBatchTarget(target.target_type)) await processLabelTarget(target, items);
+        else await processStarTarget(target, items);
+      } catch (error) {
+        failed = true;
+        console.error(`[av_update] [${route}] failed:`, error);
+        if (error instanceof JavbusSourceError) {
+          sourceOk = false;
+          sourceFailures.push({ target, route, errorType: error.errorType, errorMessage: error.message });
+          markSourceDown(target, error.errorType, error.message);
+        }
+      }
+      if (sourceOk) {
+        sourceSuccesses++;
+        markSourceUp(sourceKey);
+      }
     } catch (error) {
-      console.error(`[av_update] [${route}] failed:`, error);
-      const errorType = getErrorType(error);
-      const errorMessage = getErrorMessage(error);
-      markSourceDown(target, errorType, errorMessage);
-      return {
-        summary: { pushed: 0, skipped: 0 },
-        failure: { target, route, errorType, errorMessage },
-      };
+      failed = true;
+      console.error(`[av_update] [${route}] health update failed:`, error);
+    } finally {
+      if (failed) summary.failedTargets++;
+      activeTargets.delete(target.id);
     }
   }
 
   const starTargets = targets.filter((target) => !isAvBatchTarget(target.target_type));
   const labelTargets = targets.filter((target) => isAvBatchTarget(target.target_type));
-  const results: Array<{ summary: TargetRunSummary; failure: TargetFailure | null }> = [];
 
   for (const target of starTargets) {
-    results.push(await processTargetWithHealth(target));
+    await processTargetWithHealth(target);
   }
   if (labelTargets.length > 0) {
     if (!skipBatchTargetDelay) {
@@ -452,19 +362,16 @@ export async function runAvFetchOnce(
       await sleep(delay);
     }
     for (const target of labelTargets) {
-      results.push(await processTargetWithHealth(target));
+      await processTargetWithHealth(target);
     }
   }
 
-  const failures = results.map((item) => item.failure).filter((item): item is TargetFailure => item !== null);
-  await maybeSendGlobalFailureAlert(failures);
-
-  const pushed = results.reduce((sum, current) => sum + current.summary.pushed, 0);
-  const skipped = results.reduce((sum, current) => sum + current.summary.skipped, 0);
-
-  return {
-    pushed,
-    skipped,
-    checkedTargets: targets.length,
-  };
+  if (healthNotify) {
+    if (sourceFailures.length >= 2) {
+      await maybeSendGlobalFailureAlert(sourceFailures);
+    } else if (skippedByLock === 0 && sourceSuccesses > 0 && findAvSourceHealth('javbus:global')?.status === 'down') {
+      markAvSourceRecovered('javbus:global');
+    }
+  }
+  return summary;
 }

@@ -1,3 +1,5 @@
+import { config } from '../../config/index.js';
+
 export type AvTargetType = 'star' | 'series' | 'studio' | 'label';
 
 export function buildAvTargetRoute(targetType: AvTargetType, targetId: string): string {
@@ -5,7 +7,7 @@ export function buildAvTargetRoute(targetType: AvTargetType, targetId: string): 
 }
 
 export function buildAvTargetUrl(targetType: AvTargetType, targetId: string): string {
-  return `https://www.javbus.com/${targetType}/${targetId}`;
+  return `${config.javbusBaseUrl}/${targetType}/${targetId}`;
 }
 
 export function isAvBatchTarget(targetType: AvTargetType): boolean {

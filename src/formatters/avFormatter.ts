@@ -26,7 +26,7 @@ export interface AvUpdateMessageInput {
   maker?: string | null;
   genres?: string[] | null;
   enhancedGenres?: string | null;
-  bestMagnet?: { name: string; link: string; size: string; shareDate: string } | null;
+  bestMagnet?: { name: string; link: string; size: string; shareDate: string; hasSubtitle?: boolean } | null;
 }
 
 export interface AvLabelSummaryMessageInput {
@@ -76,16 +76,16 @@ export function formatAvUpdateMessage(input: AvUpdateMessageInput): string {
   // Magnet section
   if (input.bestMagnet) {
     const magnet = input.bestMagnet;
-    const hasCN = /字幕|中字|-C|CN|SUB/i.test(magnet.name);
+    const hasCN = magnet.hasSubtitle ?? (!/[无無]字幕/.test(magnet.name) && /字幕|中字|-C|CN|SUB/i.test(magnet.name));
     lines.push('──────────────────');
     lines.push(`🧲 <b>最优磁力${hasCN ? ' (含中字)' : ''}</b>`);
     lines.push(`<code>${escapeHtml(magnet.link)}</code>`);
     const details: string[] = [];
-    details.push(`📦 <b>大小</b>：${escapeHtml(magnet.size)}`);
+    if (magnet.size.trim()) details.push(`📦 <b>大小</b>：${escapeHtml(magnet.size)}`);
     if (magnet.shareDate) {
       details.push(`📅 <b>分享日期</b>：${escapeHtml(magnet.shareDate)}`);
     }
-    lines.push(details.join(' | '));
+    if (details.length) lines.push(details.join(' | '));
   }
 
   // Link to JavBus page
@@ -96,9 +96,10 @@ export function formatAvUpdateMessage(input: AvUpdateMessageInput): string {
   }
 
   // Footer tags
-  const footerTags = ['#新作推送', '#磁力直达'];
+  const footerTags = ['#新作推送'];
+  if (input.bestMagnet) footerTags.push('#磁力直达');
   if (input.targetType === 'star') {
-    footerTags.push(`#${input.targetName}`);
+    footerTags.push(`#${escapeHtml(input.targetName)}`);
   } else if (input.targetType === 'series') {
     footerTags.push('#系列更新');
   }

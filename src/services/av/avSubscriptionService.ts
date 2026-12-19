@@ -1,16 +1,10 @@
-import * as cheerio from 'cheerio';
-import Parser from 'rss-parser';
-import { parseAvContent } from './avContentParser.js';
+import { config } from '../../config/index.js';
+import { fetchJavbusList } from './javbusClient.js';
 import {
   buildAvTargetRoute,
   buildAvTargetUrl,
   type AvTargetType,
 } from './avTargets.js';
-
-interface FeedItemLike {
-  content?: string;
-  description?: string;
-}
 
 interface ParsedAvSubscriptionUrl {
   targetType: AvTargetType;
@@ -25,10 +19,8 @@ export interface ResolvedAvSubscription {
   url: string;
 }
 
-const parser = new Parser();
-
 function isSupportedJavBusHost(hostname: string): boolean {
-  return hostname === 'javbus.com' || hostname === 'www.javbus.com';
+  return hostname === 'javbus.com' || hostname === 'www.javbus.com' || hostname === new URL(config.javbusBaseUrl).hostname;
 }
 
 function normalizeTargetId(rawTargetId: string): string {
@@ -47,7 +39,7 @@ export function parseAvSubscriptionUrl(rawUrl: string): ParsedAvSubscriptionUrl 
     throw new Error('请提供完整的 JavBus 链接。');
   }
 
-  if (!isSupportedJavBusHost(parsedUrl.hostname)) {
+  if (!['http:', 'https:'].includes(parsedUrl.protocol) || !isSupportedJavBusHost(parsedUrl.hostname)) {
     throw new Error('只支持 JavBus 链接。');
   }
 
@@ -76,51 +68,15 @@ export function parseAvSubscriptionUrl(rawUrl: string): ParsedAvSubscriptionUrl 
   };
 }
 
-function extractStarName(html: string): string | null {
-  const $ = cheerio.load(html);
-  const directName = $('.star-name a').first().text().trim();
-  if (directName) {
-    return directName;
-  }
-
-  const fallbackName = $('a[href*="/star/"]').first().text().trim();
-  return fallbackName || null;
-}
-
-function extractSubscriptionName(targetType: AvTargetType, item: FeedItemLike): string | null {
-  const html = item.content || item.description || '';
-  if (!html.trim()) {
-    return null;
-  }
-
-  if (targetType === 'star') {
-    return extractStarName(html);
-  }
-
-  const parsed = parseAvContent(html);
-  switch (targetType) {
-    case 'series':
-      return parsed.metadata.series?.trim() || null;
-    case 'studio':
-      return parsed.metadata.maker?.trim() || null;
-    case 'label':
-      return parsed.metadata.publisher?.trim() || null;
-    case 'star':
-      return null;
-  }
-}
-
 export async function resolveAvSubscription(rawUrl: string): Promise<ResolvedAvSubscription> {
   const parsed = parseAvSubscriptionUrl(rawUrl);
   const route = buildAvTargetRoute(parsed.targetType, parsed.targetId);
-  const feed = await parser.parseURL(`http://localhost:1200/${route}`);
-  const firstItem = (feed.items || [])[0] as FeedItemLike | undefined;
-
-  if (!firstItem) {
+  const { targetName, items } = await fetchJavbusList(parsed.targetType, parsed.targetId);
+  if (!items.length) {
     throw new Error(`AV 订阅探测失败：${route} 没有返回作品数据。`);
   }
 
-  const name = extractSubscriptionName(parsed.targetType, firstItem);
+  const name = targetName.trim();
   if (!name) {
     throw new Error(`AV 订阅探测失败：无法从 ${route} 提取订阅名称。`);
   }

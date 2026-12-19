@@ -112,6 +112,10 @@ export function deleteTrackedTargetById(id: number): TrackedTarget | null {
   })();
 }
 
+export function hasPushHistory(targetId: number): boolean {
+  return !!getDb().prepare('SELECT 1 FROM push_history WHERE target_id = ? LIMIT 1').get(targetId);
+}
+
 export function findPushHistory(targetId: number, itemGuid: string): PushHistoryRow | null {
   const db = getDb();
   const stmt = db.prepare(`
@@ -206,11 +210,12 @@ export function markAvSourceRecovered(sourceKey: string): void {
     INSERT INTO av_source_health (
       source_key, status, last_recovered_at, updated_at
     )
-    VALUES (?, 'up', ?, ?)
+    VALUES (?, 'up', NULL, ?)
     ON CONFLICT(source_key) DO UPDATE SET
       status = 'up',
-      last_recovered_at = excluded.last_recovered_at,
+      last_recovered_at = excluded.updated_at,
       updated_at = excluded.updated_at
+    WHERE av_source_health.status = 'down'
   `);
-  stmt.run(sourceKey, now, now);
+  stmt.run(sourceKey, now);
 }

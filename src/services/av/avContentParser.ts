@@ -1,13 +1,21 @@
-import * as cheerio from 'cheerio';
-import OpenAI from 'openai';
-import { DEEPSEEK_TASK_MODELS } from '../../ai/models.js';
-import { config } from '../../config/index.js';
+import { load } from 'cheerio';
+import type { AvTargetType } from './avTargets.js';
+
+// Shared by the parser and HTTP client without importing the client into the parser.
+export class JavbusSourceError extends Error {
+  constructor(readonly errorType: string, message: string) {
+    super(message);
+    this.name = 'JavbusSourceError';
+  }
+}
 
 export interface Magnet {
   name: string;
   link: string;
   size: string;
   shareDate: string;
+  isHd: boolean;
+  hasSubtitle: boolean;
 }
 
 export interface AvMetadata {
@@ -21,11 +29,174 @@ export interface AvMetadata {
   genres: string[];
 }
 
-export interface AvParsedContent {
+export interface JavbusListItem {
+  code: string;
+  title: string;
+  releaseDate: string | null;
+  link: string;
+}
+
+export interface JavbusListPage {
+  targetName: string;
+  items: JavbusListItem[];
+}
+
+export interface JavbusAjaxParams {
+  gid: string;
+  uc: string;
+  img: string;
+}
+
+export interface JavbusMovieDetail {
   coverUrl: string | null;
   metadata: AvMetadata;
-  magnets: Magnet[];
   sampleImages: string[];
+  ajaxParams: JavbusAjaxParams | null;
+}
+
+function httpUrl(raw: string | undefined, base: string): string | null {
+  const value = raw?.trim();
+  if (!value || value.startsWith('#') || !URL.canParse(value, base)) return null;
+  const url = new URL(value, base);
+  return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+}
+
+const targetSuffix: Record<AvTargetType, RegExp> = {
+  star: /\s*-\s*女[優优]\s*-\s*影片$/u,
+  series: /\s*-\s*系列\s*-\s*影片$/u,
+  label: /\s*-\s*[發发]行商\s*-\s*影片$/u,
+  studio: /\s*-\s*[製制]作商\s*-\s*影片$/u,
+};
+
+function parseReleaseDate(date: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8));
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return utc.toISOString().slice(0, 10) === date ? date : null;
+}
+
+export function parseJavbusListPage(html: string, baseUrl: string, targetType: AvTargetType): JavbusListPage {
+  const $ = load(html);
+  const title = $('title').first().text().trim().replace(/\s*-\s*JavBus$/i, '').trim();
+  const suffix = targetSuffix[targetType];
+  const targetName = title.replace(suffix, '').trim();
+  if (!suffix.test(title) || !targetName) {
+    throw new JavbusSourceError('ParseError', '无法识别 JavBus 目标标题');
+  }
+
+  const items: JavbusListItem[] = [];
+  const seen = new Set<string>();
+  const boxes = $('.movie-box');
+  boxes.each((_, element) => {
+    const box = $(element);
+    const dates = box.find('date');
+    const code = dates.first().text().trim();
+    const link = httpUrl(box.attr('href'), baseUrl);
+    if (!code || !link || seen.has(code)) return;
+    seen.add(code);
+    const date = dates.eq(1).text().trim();
+    items.push({
+      code,
+      title: box.find('img[title]').first().attr('title')?.trim() ?? '',
+      releaseDate: parseReleaseDate(date),
+      link,
+    });
+  });
+  if (!items.length && (boxes.length || !$('#waterfall').length)) {
+    throw new JavbusSourceError('ParseError', '无法识别 JavBus 作品列表');
+  }
+  return { targetName, items };
+}
+
+function parseAjaxParams(script: string): JavbusAjaxParams | null {
+  if (!/\bvar\s+(?:gid|uc|img)\b/.test(script)) return null;
+  const values: Partial<JavbusAjaxParams> = {};
+  const assignment = /\bvar\s+(gid|uc|img)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\d+)\b)/g;
+  for (const match of script.matchAll(assignment)) {
+    const key = match[1] as keyof JavbusAjaxParams;
+    values[key] = (match[2] ?? match[3] ?? match[4] ?? '').trim();
+  }
+  const { gid, uc, img } = values;
+  if (!gid || !uc || !img) {
+    throw new JavbusSourceError('ParseError', 'JavBus 磁力参数不完整');
+  }
+  return { gid, uc, img };
+}
+
+export function parseJavbusDetailPage(html: string, movieUrl: string): JavbusMovieDetail {
+  const $ = load(html);
+  const coverUrl = httpUrl($('a.bigImage[href]').attr('href'), movieUrl)
+    ?? httpUrl($('a.bigImage img[src]').attr('src'), movieUrl);
+  const info = $('.info');
+  const script = $('script').map((_, node) => $(node).text()).get().join('\n');
+  const ajaxParams = parseAjaxParams(script);
+  if (!info.length && !coverUrl && !ajaxParams && !$('a.sample-box').length) {
+    throw new JavbusSourceError('ParseError', '无法识别 JavBus 详情页');
+  }
+
+  const fields = new Map<string, string>();
+  info.find('p').each((_, node) => {
+    const [, key, value] = $(node).text().trim().match(/^([^:：]+)[:：]\s*([\s\S]+)$/) ?? [];
+    if (key && value?.trim()) fields.set(key.trim(), value.trim());
+  });
+  const metadata: AvMetadata = {
+    code: fields.get('識別碼') ?? null,
+    releaseDate: fields.get('發行日期') ?? null,
+    length: fields.get('長度') ?? null,
+    director: fields.get('導演') ?? null,
+    maker: fields.get('製作商') ?? null,
+    publisher: fields.get('發行商') ?? null,
+    series: fields.get('系列') ?? null,
+    genres: info.find('a[href*="/genre/"]').map((_, node) => $(node).text().trim()).get().filter(Boolean),
+  };
+
+  if (!metadata.code) {
+    throw new JavbusSourceError('ParseError', '无法识别 JavBus 详情页');
+  }
+
+  const samples = new Set<string>();
+  const sampleBoxes = $('#sample-waterfall a.sample-box');
+  (sampleBoxes.length ? sampleBoxes : $('a.sample-box')).each((_, node) => {
+    const box = $(node);
+    const image = httpUrl(box.attr('href'), movieUrl)
+      ?? httpUrl(box.find('img[src]').attr('src'), movieUrl);
+    if (image) samples.add(image);
+  });
+  return { coverUrl, metadata, sampleImages: [...samples], ajaxParams };
+}
+
+export function parseJavbusMagnetsHtml(html: string): Magnet[] {
+  if (/<!doctype|<html\b|<title\b/i.test(html)) {
+    throw new JavbusSourceError('ParseError', '无法识别 JavBus 磁力响应');
+  }
+  const $ = load('<table>' + html + '</table>');
+  const magnets: Magnet[] = [];
+  $('tr').each((_, row) => {
+    const main = $(row).find('a[href^="magnet:?"]').first();
+    const link = main.attr('href')?.trim();
+    if (!link) return;
+    const cell = main.closest('td');
+    const title = main.clone();
+    const nestedBadges = title.find('.btn, .badge, .label, button').remove().text();
+    const name = title.text().trim();
+    const siblings = cell.clone();
+    siblings.find('a[href^="magnet:?"]').first().remove();
+    const badges = `${nestedBadges} ${siblings.text()}`;
+    const subtitleBadge = /字幕|中字/.test(badges);
+    const subtitleName = !/[无無]字幕/.test(name) && /字幕|中字|-C\b|\bCN\b|\bSUB\b/i.test(name);
+    const columns = cell.nextAll('td');
+    magnets.push({
+      name,
+      link,
+      size: columns.eq(0).text().trim(),
+      shareDate: columns.eq(1).text().trim(),
+      isHd: /高清/.test(badges) || /HD|1080P|4K/i.test(name),
+      hasSubtitle: !/[无無]字幕/.test(badges) && (subtitleBadge || subtitleName),
+    });
+  });
+  return magnets;
 }
 
 function parseSizeToGB(size: string): number {
@@ -39,184 +210,15 @@ function parseSizeToGB(size: string): number {
   return 0;
 }
 
-export function parseAvContent(html: string): AvParsedContent {
-  const $ = cheerio.load(html);
-
-  // Cover URL from bigImage link
-  const bigImageHref = $('a.bigImage').attr('href');
-  const coverUrl = bigImageHref || $('img').first().attr('src') || null;
-
-  // Metadata extraction
-  const metadata: AvMetadata = {
-    code: null,
-    releaseDate: null,
-    length: null,
-    director: null,
-    maker: null,
-    publisher: null,
-    series: null,
-    genres: [],
-  };
-
-  $('p').each((_, p) => {
-    const header = $(p).find('span.header').first();
-    if (!header.length) return;
-
-    const label = header.text().trim();
-    // Clone to remove the header span, leaving only the value content
-    const valueEl = $(p).clone();
-    valueEl.find('span.header').remove();
-    const rawValue = valueEl.text().trim();
-
-    switch (label) {
-      case '識別碼:':
-        metadata.code = rawValue || null;
-        break;
-      case '發行日期:':
-        metadata.releaseDate = rawValue || null;
-        break;
-      case '長度:':
-        metadata.length = rawValue || null;
-        break;
-      case '導演:':
-        metadata.director = $(p).find('a').first().text().trim() || null;
-        break;
-      case '製作商:':
-        metadata.maker = $(p).find('a').first().text().trim() || null;
-        break;
-      case '發行商:':
-        metadata.publisher = $(p).find('a').first().text().trim() || null;
-        break;
-      case '系列:':
-        metadata.series = $(p).find('a').first().text().trim() || null;
-        break;
-    }
-  });
-
-  // Genres
-  $('span.genre').each((_, el) => {
-    const text = $(el).find('a').text().trim();
-    if (text) metadata.genres.push(text);
-  });
-
-  // Magnets table
-  const magnets: Magnet[] = [];
-  const magnetHeader = $('h4').filter((_, el) => $(el).text().includes('磁力連結投稿'));
-  if (magnetHeader.length) {
-    const table = magnetHeader.nextAll('table').first();
-    table.find('tr').each((i, tr) => {
-      if (i === 0) return; // skip header row
-      const tds = $(tr).find('td');
-      if (tds.length < 3) return;
-      const a = tds.eq(0).find('a');
-      magnets.push({
-        name: a.text().trim(),
-        link: a.attr('href') || '',
-        size: tds.eq(1).text().trim(),
-        shareDate: tds.eq(2).text().trim(),
-      });
-    });
-  }
-
-  // Sample images
-  const sampleImages: string[] = [];
-  const sampleHeader = $('h4').filter((_, el) => $(el).text().includes('樣品圖像'));
-  if (sampleHeader.length) {
-    // Find all img elements after the sample header, up to the next h4 or end
-    let current = sampleHeader.next();
-    while (current.length && current.prop('tagName') !== 'H4') {
-      if (current.prop('tagName') === 'IMG') {
-        const src = $(current).attr('src');
-        if (src) sampleImages.push(src);
-      }
-      // Also look for img inside current element
-      current.find('img').each((_, img) => {
-        const src = $(img).attr('src');
-        if (src) sampleImages.push(src);
-      });
-      current = current.next();
-    }
-  }
-
-  return { coverUrl, metadata, magnets, sampleImages };
-}
-
 export function pickBestMagnet(magnets: Magnet[]): Magnet | null {
-  if (magnets.length === 0) return null;
-
-  const cnKeywords = ['字幕', '中字', '-C', 'CN', 'SUB'];
-  const cnMagnets = magnets.filter((m) =>
-    cnKeywords.some((kw) => m.name.toUpperCase().includes(kw.toUpperCase()))
+  const ranked = magnets.map((magnet) => {
+    const size = parseSizeToGB(magnet.size);
+    return { magnet, size, preferred: size >= 4 && size <= 10 };
+  });
+  ranked.sort((a, b) =>
+    Number(b.magnet.hasSubtitle) - Number(a.magnet.hasSubtitle)
+    || Number(b.preferred) - Number(a.preferred)
+    || b.size - a.size
   );
-
-  const candidates = cnMagnets.length > 0 ? cnMagnets : magnets;
-
-  // Prefer 4-10GB range
-  const inRange = candidates.filter((m) => {
-    const gb = parseSizeToGB(m.size);
-    return gb >= 4 && gb <= 10;
-  });
-
-  if (inRange.length > 0) {
-    return inRange.reduce((best, cur) =>
-      parseSizeToGB(cur.size) > parseSizeToGB(best.size) ? cur : best
-    );
-  }
-
-  // Fallback: largest by size
-  return candidates.reduce((best, cur) =>
-    parseSizeToGB(cur.size) > parseSizeToGB(best.size) ? cur : best
-  );
-}
-
-export async function aiPickBestMagnet(magnets: Magnet[]): Promise<string | null> {
-  if (!config.deepseekApiKey || magnets.length <= 1) return null;
-
-  const openai = new OpenAI({
-    baseURL: 'https://api.deepseek.com',
-    apiKey: config.deepseekApiKey,
-  });
-
-  const nameList = magnets.map((m) => `- ${m.name} (${m.size})`).join('\n');
-  const prompt = `在以下磁力文件名中，哪一个是 1080P 或 4K 且明确带有中文字幕（如 -C, CN, SUB）的版本？请直接返回该名称，不要解释内容。\n\n${nameList}`;
-
-  try {
-    const completion = await openai.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: DEEPSEEK_TASK_MODELS.structured,
-    });
-    return completion.choices[0]?.message?.content?.trim() || null;
-  } catch (error) {
-    console.error('AI magnet picker failed:', error);
-    return null;
-  }
-}
-
-export async function enhanceGenresWithAI(genres: string[]): Promise<string | null> {
-  if (!config.deepseekApiKey || genres.length === 0) return null;
-
-  const openai = new OpenAI({
-    baseURL: 'https://api.deepseek.com',
-    apiKey: config.deepseekApiKey,
-  });
-
-  const genreList = genres.join(', ');
-  const prompt = [
-    '将以下 AV 标签翻译成简体中文，并按类型分组，自动匹配合适的 Emoji。',
-    '输出格式示例：🎭 场景：#女教师 | 🍑 身材：#巨乳 | 🔥 玩法：#反差 #羞耻',
-    '只输出格式化后的字符串，不要解释。',
-    '',
-    genreList,
-  ].join('\n');
-
-  try {
-    const completion = await openai.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: DEEPSEEK_TASK_MODELS.writing,
-    });
-    return completion.choices[0]?.message?.content?.trim() || null;
-  } catch (error) {
-    console.error('AI genre enhancement failed:', error);
-    return null;
-  }
+  return ranked[0]?.magnet ?? null;
 }
