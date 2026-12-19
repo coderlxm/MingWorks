@@ -1,6 +1,7 @@
 import { applyStartggInterest, pauseStartggDashboard, setStartggDashboardSeeds, startStartggDashboardEvent, syncStartggDashboard } from '../services/startgg/control.js';
 import type { Telegraf, Context } from 'telegraf';
 import { message } from 'telegraf/filters';
+import { registerDmit } from '../services/dmit/bot.js';
 import { isAuthorized } from './auth.js';
 import { config } from '../config/index.js';
 import {
@@ -295,7 +296,7 @@ function formatAvSubscriptionList(targets: TrackedTarget[]): string {
   return lines.join('\n');
 }
 
-export function registerInteractiveHandlers(bot: Telegraf): void {
+export function registerInteractiveHandlers(bot: Telegraf) {
   let xLikedVideoSyncRunning = false;
   let videoDownloadRunning = false;
 
@@ -333,6 +334,8 @@ export function registerInteractiveHandlers(bot: Telegraf): void {
     );
     return next();
   });
+
+  const startDmit = registerDmit(bot);
 
   bot.command('start', (ctx) => {
     if (!isAuthorized(ctx)) return;
@@ -1722,4 +1725,6 @@ export function registerInteractiveHandlers(bot: Telegraf): void {
       { parse_mode: 'HTML', ...buildCancelCandidateButtons(candidates) },
     );
   }
+
+  return startDmit;
 }

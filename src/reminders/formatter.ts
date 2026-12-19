@@ -33,6 +33,7 @@ export function formatHelpMessage(): string {
     '• <code>/watch https://www.start.gg/user/xxxx</code> - 按用户页添加监控',
     '• <code>/watch https://www.start.gg/tournament/xxx/event/yyy</code> - 按项目页添加监控',
     '• <code>/watchlist</code> - 查看监控列表与最近状态',
+    '• /dmit - 查看库存、补货历史和线路提醒设置',
     '• <code>/steam</code> - Steam 价格监控管理（<code>add/list/set/remove/check</code>）',
     '• <code>/lu</code> - 查看撸了吗状态卡片（<code>/lu stats</code> 统计、<code>/lu undo</code> 撤销最新一次）',
     '',

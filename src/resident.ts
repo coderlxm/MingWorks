@@ -89,7 +89,7 @@ async function main() {
     allowedChatId: config.tgChatId,
     database: getDb(),
   });
-  registerInteractiveHandlers(bot);
+  const startDmit = registerInteractiveHandlers(bot);
   schedulePendingReminders(bot);
   schedulePendingRecurringRules(bot);
   registerFixedJobs(bot);
@@ -160,6 +160,7 @@ async function main() {
       startupTimeout.removeEventListener('abort', interrupt);
       ready = true;
       bot.telegram.callApi = callApi;
+      startDmit();
       console.log('Bot started. Long polling for updates...');
       return updates;
     };
