@@ -11,6 +11,7 @@ TimeoutStartSec=90
 User=root
 WorkingDirectory=/root/NotiNewsForXiaoming
 EnvironmentFile=/root/NotiNewsForXiaoming/.env
+EnvironmentFile=-/etc/notinews-xboard
 Environment=NODE_ENV=production
 Environment=NODE_OPTIONS=--dns-result-order=ipv4first
 Environment=npm_config_disturl=https://npmmirror.com/mirrors/node
