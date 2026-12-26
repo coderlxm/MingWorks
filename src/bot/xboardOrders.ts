@@ -12,7 +12,7 @@ const detail = z.object({
   order: summary.extend({
     number: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), amount: z.int(), created: z.int(), paid: z.int(),
     email: z.string(), plan: z.string(), type: z.string(), period: z.string(), method: z.string(),
-    status: z.int(), eligible: z.boolean(),
+    status: z.int(), eligible: z.boolean(), deadline: z.int().positive(),
   }).nullable(),
   result: z.enum(['missing', 'view', 'stale', 'failed', 'accepted']),
   challenge: z.string().regex(/^[a-f0-9]{24}$/).optional(),
@@ -29,7 +29,7 @@ const closed = (o: Order) => o.status !== 0 && o.status !== 1;
 function render(o: Order, confirming: boolean, error: string) {
   const method = o.method === 'none' ? '尚未选择' : o.method === 'WechatManual' ? '微信支付' : '其他通道';
   const status: Record<number, string> = {
-    0: o.eligible ? '🟠 待支付 · 请先核对微信到账' : o.created + 7200 <= now() ? '⚪ 已超时 · 等待系统取消'
+    0: o.eligible ? '🟠 待支付 · 请先核对微信到账' : o.deadline <= now() ? '⚪ 已超时 · 等待系统取消'
       : o.method === 'none' ? '🟠 等待选择支付方式' : '⚪ 当前不能人工确认',
     1: '⏳ 已收款 · 开通中', 2: '⚪ 已取消', 3: '✅ 已完成 · 订阅已开通', 4: '⚪ 已折抵',
   };
@@ -41,6 +41,7 @@ function render(o: Order, confirming: boolean, error: string) {
     '订阅套餐　' + [o.plan, o.period, o.type].map(escapeHtml).join(' · '),
     '支付方式　' + method,
     '下单时间　' + stamp(o.created),
+    ...(o.status === 0 ? ['收款截止　' + bjFormat(new Date(o.deadline * 1000), 'MM-DD HH:mm:ss') + '（北京时间）'] : []),
     ...(o.paid ? ['收款时间　' + stamp(o.paid)] : []),
     '订单号　<code>' + escapeHtml(o.number) + '</code>',
     '',
