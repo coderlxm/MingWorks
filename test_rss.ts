@@ -11,8 +11,8 @@ async function test() {
     try {
       const res = await parser.parseURL(f);
       console.log(f, res.items.length);
-    } catch(e) {
-      console.log(f, 'FAILED');
+    } catch (e) {
+      console.error(f, 'FAILED', e);
     }
   }
 }

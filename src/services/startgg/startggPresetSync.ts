@@ -265,8 +265,8 @@ export async function syncStartggPresetPlayers(): Promise<number> {
   for (const player of config.players) {
     let playerId: number;
     let playerName: string;
-    let userId: number | null = null;
-    let gamerTag: string | null = null;
+    let userId: number | null;
+    let gamerTag: string | null;
     const cachedPlayer = player.player_id
       ? findStartggWatchPlayerByPlayerId(player.player_id)
       : null;

@@ -1,6 +1,5 @@
 import type { Reminder, RecurringRule } from './repository.js';
 import { bjFormat, formatShortDisplay } from '../utils/time.js';
-import { describeRecurrence } from './recurring.js';
 import { PRESET_REMINDERS, STARTGG_GO_SHORTCUT } from './presets.js';
 import { escapeHtml } from '../utils/html.js';
 

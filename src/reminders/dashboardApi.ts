@@ -89,8 +89,8 @@ export async function startReminderDashboardApi(bot: Telegraf): Promise<void> {
   });
   api.post('/api/reminders/rules/preview', async request => {
     const input = ruleSchema.parse(request.body);
-    const { rruleText: _rruleText, ...preview } = previewReminderRule(input.recurrence);
-    return preview;
+    const { summary, nextTriggerAt, timezone, preview } = previewReminderRule(input.recurrence);
+    return { summary, nextTriggerAt, timezone, preview };
   });
   api.post('/api/reminders/rules', async request => {
     const input = ruleSchema.parse(request.body);

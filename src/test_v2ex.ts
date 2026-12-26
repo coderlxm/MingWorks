@@ -27,13 +27,15 @@ async function testV2ex() {
     } else {
       console.log('Response data is not an array:', response.data);
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('API Request Failed:');
-    if (error.response) {
+    if (axios.isAxiosError(error) && error.response) {
       console.error('Status:', error.response.status);
       console.error('Data:', error.response.data);
-    } else {
+    } else if (error instanceof Error) {
       console.error('Error Message:', error.message);
+    } else {
+      console.error('Error Message:', String(error));
     }
   }
 }

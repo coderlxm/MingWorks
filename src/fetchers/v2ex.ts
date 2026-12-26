@@ -9,13 +9,24 @@ export interface V2exTopic {
   replies: number;
 }
 
+interface V2exHotTopicItem {
+  id: number;
+  title: string;
+  content?: string;
+  node?: {
+    title?: string;
+  };
+  url: string;
+  replies: number;
+}
+
 export async function fetchV2exHot(): Promise<V2exTopic[]> {
   const API_URL = 'https://www.v2ex.com/api/topics/hot.json';
   
   try {
-    const response = await axios.get(API_URL);
+    const response = await axios.get<V2exHotTopicItem[]>(API_URL);
     if (Array.isArray(response.data)) {
-      return response.data.map((item: any) => ({
+      return response.data.map((item) => ({
         id: item.id,
         title: item.title,
         content: item.content || '',

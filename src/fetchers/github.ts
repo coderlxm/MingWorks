@@ -6,6 +6,16 @@ export interface GithubRepo {
   description: string;
 }
 
+interface GithubSearchRepoItem {
+  full_name: string;
+  html_url: string;
+  description: string | null;
+}
+
+interface GithubSearchResponse {
+  items?: GithubSearchRepoItem[];
+}
+
 export async function fetchGithubTrending(): Promise<GithubRepo[]> {
   // 计算 7 天前的日期，模拟 Trending 效果
   const date = new Date();
@@ -16,7 +26,7 @@ export async function fetchGithubTrending(): Promise<GithubRepo[]> {
   const API_URL = `https://api.github.com/search/repositories?q=created:>${dateString}&sort=stars&order=desc&per_page=5`;
   
   try {
-    const response = await axios.get(API_URL, {
+    const response = await axios.get<GithubSearchResponse>(API_URL, {
       headers: {
         'Accept': 'application/vnd.github.v3+json',
         'User-Agent': 'NotiNewsBot'
@@ -24,7 +34,7 @@ export async function fetchGithubTrending(): Promise<GithubRepo[]> {
     });
 
     if (response.data && response.data.items) {
-      return response.data.items.map((item: any) => ({
+      return response.data.items.map((item) => ({
         title: item.full_name,
         link: item.html_url,
         description: item.description || 'No description'

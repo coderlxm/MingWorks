@@ -59,7 +59,7 @@ const DAY_MAP: Record<string, string> = {
   monday: 'MO', tuesday: 'TU', wednesday: 'WE', thursday: 'TH', friday: 'FR', saturday: 'SA', sunday: 'SU',
 };
 
-export function parseRecurringCommand(args: string, _now: Date): ParsedRecurringReminder | ParseError | null {
+export const parseRecurringCommand: (args: string, now: Date) => ParsedRecurringReminder | ParseError | null = (args) => {
   if (!args) return null;
 
   const everyDayMatch = args.match(/^every\s+day\s+(\d{2}:\d{2})\s+(.+)/);
@@ -104,7 +104,7 @@ export function parseRecurringCommand(args: string, _now: Date): ParsedRecurring
   }
 
   return null;
-}
+};
 
 export function parseReminderCommand(input: string, now: Date): ParsedReminder | ParseError {
   const args = input.replace(/^\/remind\s*/, '').trim();

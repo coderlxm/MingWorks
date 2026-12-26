@@ -56,7 +56,7 @@ async function startupRequest<T>(
     } catch (error) {
       startup.throwIfAborted();
       if (error instanceof Error && error.name === 'FetchError' && 'type' in error && error.type === 'invalid-json') {
-        throw new Error(`Invalid ${method} JSON`);
+        throw new Error(`Invalid ${method} JSON`, { cause: error });
       }
       const interval = delays[attempt];
       const timedOut = timeout.aborted && error instanceof Error && error.name === 'AbortError';

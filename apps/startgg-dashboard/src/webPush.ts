@@ -41,7 +41,7 @@ export async function sendPushTest() {
   try {
     await api('/push/test', 'POST', { endpoint: subscription.endpoint })
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) throw new Error('服务器未保存本浏览器订阅，请点击重新保存')
+    if (error instanceof ApiError && error.status === 404) throw new Error('服务器未保存本浏览器订阅，请点击重新保存', { cause: error })
     throw error
   }
 }

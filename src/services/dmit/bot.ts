@@ -86,13 +86,13 @@ function panel({ state }: Monitor, page: string) {
     const known = plans.filter(i => current(i) !== undefined);
     const count = known.filter(current).length;
     const summary = known.length ? `${count} 款有货 / ${known.length} 款已更新` : '暂无有效数据';
-    lines.push(`${routes[key]}　${state.disabled.includes(key) ? '已关闭提醒' : summary}`);
+    lines.push(`${routes[key]}\u3000${state.disabled.includes(key) ? '已关闭提醒' : summary}`);
   }
   if (visible.length) lines.push('', ...visible.map(detail));
   lines.push('', '最近成功读取 · 北京时间');
   for (const source of Object.keys(feeds) as Feed[]) {
     const at = state.checked[source];
-    lines.push(`${feeds[source]}　${at ? time(at) : '暂无'}${state.failed[source] ? ' · 读取异常' : ''}`);
+    lines.push(`${feeds[source]}\u3000${at ? time(at) : '暂无'}${state.failed[source] ? ' · 读取异常' : ''}`);
   }
   rows.push([button('刷新库存', 'refresh'), button('补货历史', 'history')],
     [button('监控设置', 'settings'), state.paused ? button('恢复提醒', 'resume') : button('暂停提醒', 'pause')]);

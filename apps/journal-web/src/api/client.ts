@@ -55,7 +55,7 @@ export async function requestMutationWithTimeout<T>(path: string, init: RequestI
   try {
     return await requestJson<T>(path, { ...init, signal });
   } catch (reason) {
-    if (signal.aborted) throw new Error('网络请求长时间没有响应。');
+    if (signal.aborted) throw new Error('网络请求长时间没有响应。', { cause: reason });
     throw reason;
   }
 }

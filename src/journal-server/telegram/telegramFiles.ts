@@ -43,6 +43,7 @@ export class TelegramFileDownloader {
     } catch (error) {
       throw new Error(
         `Telegram ${source.kind} attachment download failed${this.httpStatusSuffix(error)}.`,
+        { cause: error },
       );
     }
 
@@ -69,7 +70,7 @@ export class TelegramFileDownloader {
     } catch (error) {
       await fs.promises.rm(destination);
       if (error instanceof Error && error.message.includes('20 MB')) throw error;
-      throw new Error(`Telegram ${source.kind} attachment could not be written to storage.`);
+      throw new Error(`Telegram ${source.kind} attachment could not be written to storage.`, { cause: error });
     }
 
     const inferredMime = lookup(source.originalName ?? file.file_path);
@@ -85,7 +86,7 @@ export class TelegramFileDownloader {
       const response = await axios.get(url, { params: { file_id: source.fileId } });
       return telegramGetFileResponseSchema.parse(response.data).result;
     } catch (error) {
-      throw new Error(`Telegram getFile failed for ${source.kind}${this.httpStatusSuffix(error)}.`);
+      throw new Error(`Telegram getFile failed for ${source.kind}${this.httpStatusSuffix(error)}.`, { cause: error });
     }
   }
 

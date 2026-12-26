@@ -56,7 +56,7 @@ function cleanTitle({ title, code }: JavbusListItem): string {
   let value = title.trim().replace(subtitle, '');
   if (value.startsWith(code)) {
     const rest = value.slice(code.length);
-    if (!rest || /^[\s:：\[【（(]/.test(rest)) {
+    if (!rest || /^[\s:：[【（(]/.test(rest)) {
       value = rest.replace(/^[\s:：]+/, '').replace(subtitle, '');
     }
   }

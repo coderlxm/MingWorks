@@ -87,8 +87,9 @@ async function main() {
       selectedMode = 'vitamin';
     } else if (isNearSchedule(chinaMinuteOfDay, SPECIAL_SCHEDULE.v2ex)) {
       selectedMode = 'v2ex';
+    }
     // fitness: 暂时关闭推送
-    // } else if (
+    // else if (
     //   ((chinaDayOfWeek === 1 || chinaDayOfWeek === 3) && isNearSchedule(chinaMinuteOfDay, SPECIAL_SCHEDULE.fitness_weekday)) ||
     //   (chinaDayOfWeek === 6 && isNearSchedule(chinaMinuteOfDay, SPECIAL_SCHEDULE.fitness_weekend))
     // ) {

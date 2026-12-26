@@ -33,7 +33,11 @@ export function isAllowedJournalExternalImageUrl(src: string): boolean {
 export function isAllowedJournalLinkHref(href: string): boolean {
   const trimmed = href.trim();
   if (trimmed.length === 0) return false;
-  if (/[\u0000-\u0020\u007f\\]/.test(trimmed)) return false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    // Reject ASCII control characters, spaces (<= 0x20), DEL (0x7f), and backslashes (0x5c).
+    if (code <= 0x20 || code === 0x7f || code === 0x5c) return false;
+  }
   if (trimmed.startsWith('#')) return trimmed.length > 1;
   if (trimmed.startsWith('//')) return false;
 

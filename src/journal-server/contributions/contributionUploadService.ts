@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { FileStore } from '@tus/file-store';
-import { Server as TusServer, type Upload } from '@tus/server';
+import { Server as TusServer } from '@tus/server';
 import type {
   FastifyInstance,
   FastifyReply,
