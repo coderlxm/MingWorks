@@ -5,6 +5,7 @@ import { TelegramError } from 'telegraf';
 import type { Opts, Telegram } from 'telegraf/types';
 import { startStartggDashboardApi } from './services/startgg/dashboardApi.js';
 import { startReminderDashboardApi } from './reminders/dashboardApi.js';
+import { registerXboardOrders } from './bot/xboardOrders.js';
 import { createBot } from './bot/createBot.js';
 import { registerInteractiveHandlers } from './bot/interactive.js';
 import { config } from './config/index.js';
@@ -82,6 +83,8 @@ async function main() {
     throw new Error('Journal bot configuration is incomplete.');
   }
   const bot = createBot();
+  const shutdown = new AbortController();
+  const startOrders = registerXboardOrders(bot, shutdown.signal);
   registerJournalBotHandlers(bot, {
     apiBaseUrl: config.journalApiBaseUrl,
     ingestToken: config.journalIngestToken,
@@ -94,7 +97,6 @@ async function main() {
   schedulePendingRecurringRules(bot);
   registerFixedJobs(bot);
   restoreStartggPolling(bot);
-  const shutdown = new AbortController();
   const interrupted = Promise.withResolvers<never>();
   let polling = false;
   let ready = false;
@@ -161,6 +163,7 @@ async function main() {
       ready = true;
       bot.telegram.callApi = callApi;
       startDmit();
+      startOrders?.();
       console.log('Bot started. Long polling for updates...');
       return updates;
     };
