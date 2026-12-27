@@ -27,18 +27,22 @@ const amount = (o: Order) => '¥' + (o.amount / 100).toFixed(2);
 const closed = (o: Order) => o.status !== 0 && o.status !== 1;
 
 function render(o: Order, confirming: boolean, error: string) {
+  const isTrafficReset = o.type === '流量重置';
+  const planDetails = isTrafficReset ? [o.plan, o.type] : [o.plan, o.period, o.type];
   const method = o.method === 'none' ? '尚未选择' : o.method === 'WechatManual' ? '微信支付' : '其他通道';
   const status: Record<number, string> = {
     0: o.eligible ? '🟠 待支付 · 请先核对微信到账' : o.deadline <= now() ? '⚪ 已超时 · 等待系统取消'
       : o.method === 'none' ? '🟠 等待选择支付方式' : '⚪ 当前不能人工确认',
-    1: '⏳ 已收款 · 开通中', 2: '⚪ 已取消', 3: '✅ 已完成 · 订阅已开通', 4: '⚪ 已折抵',
+    1: '⏳ 已收款 · 开通中', 2: '⚪ 已取消',
+    3: isTrafficReset ? '✅ 已完成 · 流量已重置' : '✅ 已完成 · 订阅已开通',
+    4: '⚪ 已折抵',
   };
   return [
     '<b>☁️ 小明云加速 · ' + (confirming ? '确认收款' : o.status === 0 ? '新订单' : '订单进度') + '</b>',
     '',
     (o.paid ? '实付' : '应付') + '金额　<b>' + amount(o) + '</b>',
     '用户邮箱　' + escapeHtml(o.email),
-    '订阅套餐　' + [o.plan, o.period, o.type].map(escapeHtml).join(' · '),
+    '订阅套餐　' + planDetails.map(escapeHtml).join(' · '),
     '支付方式　' + method,
     '下单时间　' + stamp(o.created),
     ...(o.status === 0 ? ['收款截止　' + bjFormat(new Date(o.deadline * 1000), 'MM-DD HH:mm:ss') + '（北京时间）'] : []),
