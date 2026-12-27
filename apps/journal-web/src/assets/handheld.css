@@ -6,8 +6,8 @@
 
 .app-shell.app-shell--wide-handheld .feed--public {
   width: calc(100% - (var(--workspace-gutter) * 2));
-  gap: 0.55rem;
-  padding-top: 0.65rem;
+  gap: 0.45rem;
+  padding-top: 0.25rem;
 }
 
 .app-shell--wide-handheld .waterfall .waterfall__item {
@@ -20,18 +20,6 @@
 
 .app-shell--wide-handheld .waterfall__card {
   container: waterfall-card / inline-size;
-}
-
-.app-shell--wide-handheld .profile.profile--public {
-  grid-template-areas:
-    "identity actions"
-    "search search";
-  grid-template-columns: minmax(0, 1fr) auto;
-  row-gap: 0.55rem;
-}
-
-.app-shell--wide-handheld .profile .profile__search {
-  width: 100%;
 }
 
 .app-shell--wide-handheld .waterfall .entry:not(.entry--detail) {

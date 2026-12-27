@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, onUpdated, useTemplateRef } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUpdated, useTemplateRef } from 'vue';
 import { MAX_VISIBLE_PUBLIC_CHANNEL_TAGS } from '../../journalChannels';
 import type { PublicChannelTag } from '../../types';
 
 const props = defineProps<{
   tags: readonly PublicChannelTag[];
   activeTag: string;
+  compact?: boolean;
   align?: 'center' | 'start';
 }>();
 
@@ -28,31 +29,78 @@ function selectTag(tag: string): void {
   emit('select', tag);
 }
 
-function keepActiveTagVisible(): void {
-  const container = navigation.value;
-  if (!container) return;
-  const button = container.querySelector<HTMLButtonElement>('[aria-current="page"]');
-  if (!button) return;
+let active = false;
+let observed: HTMLElement | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
+function updateFades(): void {
+  if (!observed) return;
+  const { scrollLeft, scrollWidth, clientWidth } = observed;
+  const extent = scrollWidth - clientWidth;
+  observed.classList.toggle('more-start', extent > 0 && scrollLeft > 0.5);
+  observed.classList.toggle('more-end', extent > 0 && scrollLeft < extent - 0.5);
+}
+
+function stopObserving(): void {
+  observed?.removeEventListener('scroll', updateFades);
+  observed?.classList.remove('more-start', 'more-end');
+  observed = null;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+}
+
+function revealButton(container: HTMLElement, button: HTMLButtonElement): void {
   const containerRect = container.getBoundingClientRect();
   const buttonRect = button.getBoundingClientRect();
-  if (buttonRect.left < containerRect.left) {
-    container.scrollTo({
-      left: container.scrollLeft - (containerRect.left - buttonRect.left),
-      behavior: 'auto',
-    });
+  const padding = props.compact ? parseFloat(getComputedStyle(container).scrollPaddingLeft) : 0;
+  const left = containerRect.left + padding;
+  const right = containerRect.right - padding;
+  if (buttonRect.left < left) {
+    container.scrollTo({ left: container.scrollLeft + buttonRect.left - left, behavior: 'auto' });
   }
-  else if (buttonRect.right > containerRect.right) {
-    container.scrollTo({
-      left: container.scrollLeft + buttonRect.right - containerRect.right,
-      behavior: 'auto',
-    });
+  else if (buttonRect.right > right) {
+    container.scrollTo({ left: container.scrollLeft + buttonRect.right - right, behavior: 'auto' });
   }
 }
 
-onMounted(keepActiveTagVisible);
-onUpdated(keepActiveTagVisible);
-onActivated(keepActiveTagVisible);
+function handleFocus(event: FocusEvent): void {
+  if (props.compact && event.target instanceof HTMLButtonElement) {
+    revealButton(navigation.value!, event.target);
+  }
+}
+
+function syncNavigation(): void {
+  if (!active) return;
+  const container = navigation.value;
+  if (observed && (observed !== container || !props.compact)) stopObserving();
+  if (!container) return;
+
+  const button = container.querySelector<HTMLButtonElement>('[aria-current="page"]');
+  if (button) revealButton(container, button);
+
+  if (!props.compact || CSS.supports('animation-timeline: scroll()')) return;
+  if (!observed) {
+    observed = container;
+    observed.addEventListener('scroll', updateFades, { passive: true });
+    resizeObserver = new ResizeObserver(updateFades);
+    resizeObserver.observe(container);
+  }
+  updateFades();
+}
+
+function activateNavigation(): void {
+  active = true;
+  syncNavigation();
+}
+
+onMounted(activateNavigation);
+onUpdated(syncNavigation);
+onActivated(activateNavigation);
+onDeactivated(() => {
+  active = false;
+  stopObserving();
+});
+onBeforeUnmount(stopObserving);
 </script>
 
 <template>
@@ -60,7 +108,11 @@ onActivated(keepActiveTagVisible);
     v-if="visible"
     ref="navigation"
     class="public-tag-navigation"
-    :class="{ 'public-tag-navigation--start': align === 'start' }"
+    :class="{
+      'public-tag-navigation--start': align === 'start',
+      'public-tag-navigation--compact': compact,
+    }"
+    @focusin="handleFocus"
     aria-label="当前频道标签"
   >
     <button
@@ -104,6 +156,50 @@ onActivated(keepActiveTagVisible);
 
 .public-tag-navigation--start {
   justify-content: flex-start;
+}
+
+.public-tag-navigation--compact {
+  --tag-fade-size: 1.5rem;
+
+  scroll-padding-inline: var(--tag-fade-size);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--tag-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--tag-fade-end) 100% no-repeat no-clip;
+}
+
+@supports (animation-timeline: scroll()) {
+  .public-tag-navigation--compact {
+    animation: reveal-tag-start linear both, hide-tag-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0px var(--tag-fade-size), calc(100% - var(--tag-fade-size)) 100%;
+  }
+
+  @keyframes reveal-tag-start {
+    to {
+      --tag-fade-start: var(--tag-fade-size);
+    }
+  }
+
+  @keyframes hide-tag-end {
+    from {
+      --tag-fade-end: var(--tag-fade-size);
+    }
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .public-tag-navigation--compact {
+    transition: --tag-fade-start 150ms ease, --tag-fade-end 150ms ease;
+  }
+
+  .public-tag-navigation--compact.more-start {
+    --tag-fade-start: var(--tag-fade-size);
+  }
+
+  .public-tag-navigation--compact.more-end {
+    --tag-fade-end: var(--tag-fade-size);
+  }
 }
 
 .public-tag-navigation__item {

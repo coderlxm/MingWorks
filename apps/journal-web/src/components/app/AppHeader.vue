@@ -1,6 +1,7 @@
 <script setup lang="ts" name="AppHeader">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { Search } from '@element-plus/icons-vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { JournalEntry, JournalHolidayId, SiteProfile } from '../../types';
 import { showMessage } from '../../utils/message';
 import { useProfileStories } from '../../composables/useProfileStories';
@@ -14,6 +15,7 @@ const props = defineProps<{
   profile: SiteProfile | null;
   profileLoadError: string | null;
   publicMode: boolean;
+  compactSearch?: boolean;
   showNavigation: boolean;
   publicNavActive: boolean;
   privateContext: boolean;
@@ -26,6 +28,34 @@ const emit = defineEmits<{
 }>();
 
 const route = useRoute();
+const router = useRouter();
+const compact = computed(() => props.publicMode && props.compactSearch === true);
+const isSearchRoute = computed(() => route.name === 'search');
+const collapsible = computed(() => compact.value && !isSearchRoute.value);
+const searchBar = useTemplateRef<InstanceType<typeof PublicSearchBar>>('searchBar');
+const searchTrigger = useTemplateRef<HTMLButtonElement>('searchTrigger');
+const searchOverlayOpen = shallowRef(false);
+const overlayVisible = computed(() => collapsible.value && searchOverlayOpen.value);
+
+async function openSearch(selectQuery = false): Promise<void> {
+  searchOverlayOpen.value = true;
+  await nextTick();
+  searchBar.value?.focus();
+  if (selectQuery) searchBar.value?.select();
+}
+
+function closeSearch(): void {
+  searchOverlayOpen.value = false;
+}
+
+async function cancelSearch(): Promise<void> {
+  closeSearch();
+  await nextTick();
+  searchTrigger.value?.focus();
+}
+
+const removeSearchHook = router.afterEach(closeSearch);
+
 const holiday = computed<JournalHolidayId | null>(() => {
   const preview = route.query.holiday;
   switch (preview) {
@@ -115,16 +145,25 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  removeSearchHook();
   profileBioResizeObserver?.disconnect();
   profileErrorMessage?.close();
 });
 </script>
 
 <template>
-  <div class="profile-bar" :class="{ 'profile-bar--holiday': holiday }">
+  <div class="profile-bar" :class="{ 'profile-bar--holiday': holiday, 'profile-bar--compact': compact }">
     <HolidayBannerBackdrop v-if="holiday" :holiday="holiday" />
-    <header class="profile" :class="{ 'profile--public': publicMode, 'profile--holiday': holiday }">
-      <div class="profile__identity">
+    <header
+      class="profile"
+      :class="{
+        'profile--public': publicMode,
+        'profile--holiday': holiday,
+        'profile--compact': compact,
+        'profile--results': compact && isSearchRoute,
+      }"
+    >
+      <div class="profile__identity" :inert="overlayVisible">
         <button
           class="profile__home"
           :class="{
@@ -166,10 +205,30 @@ onUnmounted(() => {
           />
         </div>
       </div>
-      <div v-if="publicMode" class="profile__search">
-        <PublicSearchBar />
+      <div
+        v-if="publicMode"
+        id="header-public-search"
+        class="profile__search"
+        :class="{ 'profile__search--overlay': overlayVisible }"
+      >
+        <PublicSearchBar
+          ref="searchBar"
+          :compact="compact"
+          :collapsed="collapsible && !overlayVisible"
+          :overlay="overlayVisible"
+          @shortcut="openSearch(true)"
+          @cancel="cancelSearch"
+          @submitted="closeSearch"
+        />
+        <button
+          v-if="overlayVisible"
+          class="profile__cancel"
+          type="button"
+          @click="cancelSearch"
+          @keydown.esc.prevent="cancelSearch"
+        >取消</button>
       </div>
-      <div class="profile__actions">
+      <div class="profile__actions" :inert="overlayVisible">
         <nav v-if="showNavigation" class="profile__nav" aria-label="主导航">
           <button
             v-if="privateContext"
@@ -192,6 +251,19 @@ onUnmounted(() => {
             我的资产
           </button>
         </nav>
+        <button
+          v-if="collapsible"
+          ref="searchTrigger"
+          class="profile__search-trigger"
+          type="button"
+          aria-label="搜索公开内容"
+          :aria-expanded="searchOverlayOpen"
+          aria-controls="header-public-search"
+          @vue:before-unmount="closeSearch"
+          @click="openSearch()"
+        >
+          <Search aria-hidden="true" />
+        </button>
         <ThemeModeControl />
       </div>
     </header>
@@ -504,18 +576,6 @@ onUnmounted(() => {
     padding: 0.8rem 0 0.72rem;
   }
 
-  .profile--public {
-    grid-template-areas:
-      "identity actions"
-      "search search";
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 0.55rem;
-  }
-
-  .profile__search {
-    width: 100%;
-  }
-
   .profile__identity {
     gap: 0.55rem;
   }
@@ -553,4 +613,80 @@ onUnmounted(() => {
   }
 }
 
+.profile-bar--compact {
+  position: relative;
+  overflow: visible;
+}
+
+.profile--compact {
+  position: static;
+  grid-template-areas: "identity actions";
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.45rem;
+}
+
+.profile--compact .profile__actions {
+  gap: 0.25rem;
+}
+
+.profile--compact .profile__search {
+  display: none;
+  width: 100%;
+}
+
+.profile--results {
+  grid-template-areas:
+    "identity actions"
+    "search search";
+  row-gap: 0.55rem;
+}
+
+.profile--results .profile__search {
+  display: block;
+}
+
+.profile--compact .profile__search--overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  grid-area: auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding-inline: var(--workspace-gutter);
+  background: var(--surface-page);
+}
+
+.profile__search-trigger,
+.profile__cancel {
+  flex: none;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.profile__search-trigger {
+  display: grid;
+  width: 44px;
+  border-radius: 50%;
+  color: var(--text-primary);
+  place-items: center;
+}
+
+.profile__search-trigger svg {
+  width: 1.12rem;
+  opacity: 0.76;
+}
+
+.profile__search-trigger:hover,
+.profile__cancel {
+  color: var(--accent-strong);
+}
+
+.profile__cancel {
+  min-width: 44px;
+  font-size: 0.9rem;
+}
 </style>

@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core';
 import { onScopeDispose, shallowRef, useTemplateRef } from 'vue';
-import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
 import { normalizePublicSearchQuery, publicSearchPath } from './discoveryRoutes';
+
+const props = defineProps<{
+  compact?: boolean;
+  overlay?: boolean;
+  collapsed?: boolean;
+}>();
+const emit = defineEmits<{
+  submitted: [];
+  cancel: [];
+  shortcut: [];
+}>();
 
 const MAX_QUERY_LENGTH = 80;
 
@@ -41,17 +52,18 @@ function handleCompositionEnd(event: CompositionEvent): void {
   handleInput(event);
 }
 
-function submitSearch(): void {
+async function submitSearch(): Promise<void> {
   if (composing.value) return;
   const normalizedQuery = limitQuery(normalizePublicSearchQuery(query.value));
   query.value = normalizedQuery;
-  void router.push(publicSearchPath(normalizedQuery));
+  const failure = await router.push(publicSearchPath(normalizedQuery));
+  if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) emit('submitted');
 }
 
 function handleEnter(event: KeyboardEvent): void {
   if (event.isComposing || composing.value) return;
   event.preventDefault();
-  submitSearch();
+  void submitSearch();
 }
 
 function isEditable(element: Element | null): boolean {
@@ -72,9 +84,29 @@ function handleSearchShortcut(event: KeyboardEvent): void {
   if (activeElement !== input.value && isEditable(activeElement)) return;
 
   event.preventDefault();
-  input.value!.focus();
-  input.value!.select();
+  if (props.collapsed) {
+    emit('shortcut');
+    return;
+  }
+  focus();
+  select();
 }
+
+function focus(): void {
+  input.value?.focus();
+}
+
+function select(): void {
+  input.value?.select();
+}
+
+function handleEscape(event: KeyboardEvent): void {
+  if (!props.overlay || event.isComposing || composing.value) return;
+  event.preventDefault();
+  emit('cancel');
+}
+
+defineExpose({ focus, select });
 
 const removeAfterEach = router.afterEach((to) => {
   query.value = readRouteQuery(to);
@@ -86,7 +118,14 @@ onScopeDispose(removeAfterEach);
 </script>
 
 <template>
-  <form class="public-search" role="search" aria-label="搜索公开内容" @submit.prevent="submitSearch">
+  <form
+    class="public-search"
+    :class="{ 'public-search--compact': compact, 'public-search--overlay': overlay }"
+    role="search"
+    aria-label="搜索公开内容"
+    @keydown.esc="handleEscape"
+    @submit.prevent="submitSearch"
+  >
     <input
       ref="input"
       class="public-search__input"
@@ -199,9 +238,14 @@ onScopeDispose(removeAfterEach);
   .public-search {
     height: 2.55rem;
   }
+}
 
-  .public-search__input {
-    font-size: 16px;
-  }
+.public-search--compact .public-search__input {
+  min-width: 0;
+  font-size: 16px;
+}
+
+.public-search--overlay {
+  height: 2.35rem;
 }
 </style>

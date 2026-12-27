@@ -209,6 +209,7 @@ onUnmounted(() => {
       :profile="profile"
       :profile-load-error="profileLoadError"
       :public-mode="publicShellActive && route.name !== 'ai'"
+      :compact-search="isMobile || wideHandheld"
       :show-navigation="showProfileNavigation"
       :public-nav-active="publicNavActive"
       :private-context="isPrivateRoute"

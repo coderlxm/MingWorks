@@ -286,3 +286,15 @@ html[data-theme='dark']::view-transition-new(root) {
     animation-iteration-count: 1 !important;
   }
 }
+
+@property --tag-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tag-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, shallowRef } from 'vue';
+import { useMediaQuery } from '@vueuse/core';
+import { computed, nextTick, onActivated, onMounted, shallowRef, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
+import { useHandheldLayout } from '../../../composables/useHandheldLayout';
 import { useJournalErrorMessage } from '../../../composables/useJournalErrorMessage';
 import { useJournalApi } from '../../../composables/useJournalApi';
 import { usePublicChannelTags } from '../../../composables/usePublicChannelTags';
@@ -34,6 +36,11 @@ const emit = defineEmits<{
   removeDeletedOverlay: [];
 }>();
 
+const isMobile = useMediaQuery('(max-width: 599px)');
+const { wideHandheld } = useHandheldLayout();
+const compactHeader = computed(() => isMobile.value || wideHandheld.value);
+const feedHeader = useTemplateRef<InstanceType<typeof PublicFeedHeader>>('feedHeader');
+let pendingActivationScrollSync = false;
 const journal = useJournalApi();
 const router = useRouter();
 const {
@@ -123,6 +130,7 @@ onMounted(async () => {
 });
 
 onActivated(() => {
+  pendingActivationScrollSync = true;
   journal.mergeRevealedPublicEntries(props.revealedPublicEntries);
   if (
     !initialLoadPending.value
@@ -250,6 +258,10 @@ async function refreshFeed(): Promise<void> {
 
 async function handleLayoutReady(): Promise<void> {
   emit('layoutReady');
+  if (pendingActivationScrollSync) {
+    pendingActivationScrollSync = false;
+    feedHeader.value?.revealAtCurrentScroll();
+  }
   if (paginationLayoutPending.value && !journal.loadingMore.value) {
     paginationLayoutPending.value = false;
   }
@@ -270,6 +282,8 @@ async function handleLayoutReady(): Promise<void> {
   >
     <main class="feed feed--public">
       <PublicFeedHeader
+        ref="feedHeader"
+        :compact="compactHeader"
         :layout="publicLayout"
         :tags="publicChannelTags"
         :active-tag="initialTag"
@@ -336,8 +350,8 @@ async function handleLayoutReady(): Promise<void> {
 
 @media (max-width: 599px) {
   .feed--public {
-    gap: 0.55rem;
-    padding-top: 0.65rem;
+    gap: 0.45rem;
+    padding-top: 0.25rem;
   }
 }
 

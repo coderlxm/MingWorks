@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Calendar, PriceTag, Refresh } from '@element-plus/icons-vue';
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, useTemplateRef } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUpdated, shallowRef, useTemplateRef } from 'vue';
 import { MAX_VISIBLE_PUBLIC_CHANNEL_TAGS } from '../../../journalChannels';
 import type { PublicChannelTag } from '../../../types';
 import PublicChannelTagNavigation from '../PublicChannelTagNavigation.vue';
 import PublicChannelTagsDialog from '../PublicChannelTagsDialog.vue';
 
 const props = defineProps<{
+  compact?: boolean;
   layout: 'article' | 'waterfall';
   tags: readonly PublicChannelTag[];
   activeTag: string;
@@ -20,11 +21,55 @@ const emit = defineEmits<{
   refresh: [];
 }>();
 
+const header = useTemplateRef<HTMLElement>('header');
+const hidden = shallowRef(false);
 const sentinel = useTemplateRef<HTMLElement>('sentinel');
 const stuck = shallowRef(false);
 const tagsDialogOpen = shallowRef(false);
 const hasMoreTags = computed(() => props.tags.length > MAX_VISIBLE_PUBLIC_CHANNEL_TAGS);
 let observer: IntersectionObserver | null = null;
+
+let scrollRoot: HTMLElement | null = null;
+let anchor = 0;
+let active = false;
+
+function scrollPosition(root: HTMLElement): number {
+  return Math.min(Math.max(0, root.scrollTop), Math.max(0, root.scrollHeight - root.clientHeight));
+}
+
+function showHeader(): void {
+  hidden.value = false;
+  if (scrollRoot) anchor = scrollPosition(scrollRoot);
+}
+
+function handleScroll(): void {
+  const root = scrollRoot!;
+  const y = scrollPosition(root);
+  const element = header.value!;
+  stuck.value = y > 2;
+  if (y <= element.offsetHeight + 16 || tagsDialogOpen.value || element.matches(':focus-within')) {
+    hidden.value = false;
+    anchor = y;
+    return;
+  }
+
+  // Keep the most recent peak or trough so small direction changes do not toggle the bar.
+  if (hidden.value) {
+    anchor = Math.max(anchor, y);
+    if (anchor - y < 8) return;
+    hidden.value = false;
+  } else {
+    anchor = Math.min(anchor, y);
+    if (y - anchor < 12) return;
+    hidden.value = true;
+  }
+  anchor = y;
+}
+
+function openTagsDialog(): void {
+  showHeader();
+  tagsDialogOpen.value = true;
+}
 
 function closeTagsDialog(): void {
   tagsDialogOpen.value = false;
@@ -34,14 +79,28 @@ function selectTagFromDialog(tag: string): void {
   if (tag !== props.activeTag) emit('select', tag);
 }
 
-function disconnectObserver(): void {
+function disconnectHeader(): void {
+  scrollRoot?.removeEventListener('scroll', handleScroll);
+  scrollRoot = null;
   observer?.disconnect();
   observer = null;
+  hidden.value = false;
+  stuck.value = false;
 }
 
-function observeStickyHeader(): void {
-  disconnectObserver();
-  if (props.layout !== 'article') return;
+function syncHeader(): void {
+  if (!active) return;
+  const observeArticle = !props.compact && props.layout === 'article';
+  if (Boolean(scrollRoot) === props.compact && Boolean(observer) === observeArticle) return;
+  disconnectHeader();
+  if (props.compact) {
+    scrollRoot = header.value!.closest<HTMLElement>('.app-scroll')!;
+    showHeader();
+    stuck.value = anchor > 2;
+    scrollRoot.addEventListener('scroll', handleScroll, { passive: true });
+    return;
+  }
+  if (!observeArticle) return;
 
   const target = sentinel.value!;
   observer = new IntersectionObserver(([entry]) => {
@@ -50,28 +109,48 @@ function observeStickyHeader(): void {
   observer.observe(target);
 }
 
-onMounted(observeStickyHeader);
-onActivated(observeStickyHeader);
+function activateHeader(): void {
+  active = true;
+  syncHeader();
+  showHeader();
+}
+
+function revealAtCurrentScroll(): void {
+  if (!scrollRoot) return;
+  showHeader();
+  stuck.value = anchor > 2;
+}
+
+defineExpose({ revealAtCurrentScroll });
+
+onMounted(activateHeader);
+onActivated(activateHeader);
+onUpdated(syncHeader);
 onDeactivated(() => {
-  disconnectObserver();
+  active = false;
+  disconnectHeader();
   closeTagsDialog();
 });
-onBeforeUnmount(disconnectObserver);
+onBeforeUnmount(disconnectHeader);
 </script>
 
 <template>
   <div
-    v-if="layout === 'article'"
+    v-if="!compact && layout === 'article'"
     ref="sentinel"
     class="feed__public-sentinel"
     aria-hidden="true"
   ></div>
   <div
+    ref="header"
     class="feed__public-intro"
     :class="{
       'feed__public-intro--article': layout === 'article',
-      'feed__public-intro--stuck': layout === 'article' && stuck,
+      'feed__public-intro--compact': compact,
+      'feed__public-intro--stuck': stuck,
+      'feed__public-intro--hidden': compact && hidden && !tagsDialogOpen,
     }"
+    @focusin="showHeader"
   >
     <div
       class="feed__public-heading"
@@ -80,6 +159,7 @@ onBeforeUnmount(disconnectObserver);
       <PublicChannelTagNavigation
         class="feed__public-tags"
         :tags="tags"
+        :compact="compact"
         :active-tag="activeTag"
         :align="layout === 'article' ? 'start' : 'center'"
         @select="emit('select', $event)"
@@ -93,7 +173,7 @@ onBeforeUnmount(disconnectObserver);
           title="全部标签"
           aria-haspopup="dialog"
           :aria-expanded="tagsDialogOpen"
-          @click="tagsDialogOpen = true"
+          @click="openTagsDialog"
         >
           <PriceTag aria-hidden="true" />
         </button>
@@ -152,6 +232,19 @@ onBeforeUnmount(disconnectObserver);
   grid-area: 1 / 1;
   border-bottom: 1px solid transparent;
   transition: border-color 180ms ease, background-color 180ms ease, backdrop-filter 180ms ease;
+}
+
+.feed__public-intro--compact {
+  margin-inline: calc(-1 * var(--workspace-gutter));
+  padding: 0.38rem var(--workspace-gutter);
+  border-bottom: 1px solid transparent;
+  transition: transform 220ms var(--ease-card), border-color 180ms ease,
+    background-color 180ms ease, backdrop-filter 180ms ease;
+}
+
+.feed__public-intro--hidden:not(:focus-within) {
+  transform: translateY(calc(-100% - 1px));
+  pointer-events: none;
 }
 
 .feed__public-intro--stuck {
@@ -249,29 +342,21 @@ onBeforeUnmount(disconnectObserver);
   }
 }
 
-@media (max-width: 599px) {
-  .feed__public-intro {
-    padding: 0;
-  }
+.feed__public-intro--compact .feed__public-heading {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  padding-inline: 0;
+}
 
-  .feed__public-heading,
-  .feed__public-intro--article .feed__public-heading {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.35rem;
-  }
+.feed__public-intro--compact .feed__public-tags {
+  grid-column: 1;
+}
 
-  .feed__public-tags,
-  .feed__public-intro--article .feed__public-tags {
-    grid-column: 1;
-  }
+.feed__public-intro--compact .feed__public-actions {
+  grid-column: 2;
+}
 
-  .feed__public-actions,
-  .feed__public-intro--article .feed__public-actions {
-    grid-column: 2;
-  }
-
-  .feed__public-refresh {
-    display: none;
-  }
+.feed__public-intro--compact .feed__public-refresh {
+  display: none;
 }
 </style>
