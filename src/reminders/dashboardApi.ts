@@ -9,6 +9,7 @@ import { actOnceReminder, actRuleReminder, actReminderRun, createOnceReminder, c
 import { onceItem, runItem, ruleView, readReminderBoard, readReminderList, readReminderHistory } from './dashboard.js';
 import { actLife, readLifeDashboard, updateLifeSettings } from './lifeDashboard.js';
 import { readServerHealthOverview, runServerHealthCheck } from '../services/monitoring/serverHealthRepository.js';
+import { filterSms } from '../services/sms/smsFilter.js';
 import { sendSmsToTelegram, smsWebhookSchema, verifySmsWebhookToken } from '../services/sms/smsWebhook.js';
 
 const dateSchema = z.iso.date();
@@ -134,6 +135,8 @@ export async function startReminderDashboardApi(bot: Telegraf): Promise<void> {
     const supplied = typeof header === 'string' ? header.trim() : '';
     if (!verifySmsWebhookToken(supplied, secret)) return reply.code(401).send({ error: 'Unauthorized' });
     const input = smsWebhookSchema.parse(request.body);
+    const reason = await filterSms(input);
+    if (reason) return { ok: true, filtered: true, reason };
     await sendSmsToTelegram(bot, input);
     return { ok: true };
   });
