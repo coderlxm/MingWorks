@@ -38,47 +38,50 @@ export function extractVerificationCode(content: string): string | null {
   return matches.find(code => code.length === 6) ?? matches[0] ?? null;
 }
 
-function resolveHeader(type: string): string {
-  const normalized = type.toLowerCase();
-  if (normalized.includes('call') || normalized.includes('通话')) return '📞 <b>来电提醒</b>';
-  if (normalized.includes('battery') || normalized.includes('电量')) return '🔋 <b>备用机状态</b>';
-  if (normalized.includes('app') || normalized.includes('通知')) return '🔔 <b>备用机通知</b>';
-  return '📩 <b>收到新短信</b>';
-}
-
 function formatTimestamp(raw: string): string {
   if (!raw) return '';
   if (/^\d{10,13}$/.test(raw)) {
     const ms = raw.length === 10 ? Number(raw) * 1000 : Number(raw);
     const date = new Date(ms);
     if (!Number.isNaN(date.getTime())) {
-      return bjFormat(date, 'YYYY-MM-DD HH:mm:ss');
+      return bjFormat(date, 'MM-DD HH:mm:ss');
     }
   }
   return raw;
 }
 
+function resolveHeader(type: string, hasCode: boolean): string {
+  const normalized = type.toLowerCase();
+  if (normalized.includes('call') || normalized.includes('通话')) return '📞 <b>来电提醒</b>';
+  if (normalized.includes('battery') || normalized.includes('电量')) return '🔋 <b>备用机状态</b>';
+  if (normalized.includes('app') || normalized.includes('通知')) return '🔔 <b>备用机通知</b>';
+  return hasCode ? '📩 <b>验证码短信</b>' : '📩 <b>新短信</b>';
+}
+
 export function formatSmsTelegramHtml(input: SmsWebhookInput): string {
-  const lines: string[] = [resolveHeader(input.type)];
   const code = extractVerificationCode(input.content);
+  const header = input.from
+    ? `${resolveHeader(input.type, Boolean(code))} · <code>${escapeHtml(input.from)}</code>`
+    : resolveHeader(input.type, Boolean(code));
+
+  const lines: string[] = [header];
   if (code) {
-    lines.push(`🔑 <b>验证码</b>：<code>${escapeHtml(code)}</code>`);
+    lines.push(`验证码：<code>${escapeHtml(code)}</code>`);
   }
-  if (input.from) {
-    lines.push(`👤 <b>来自</b>：<code>${escapeHtml(input.from)}</code>`);
-  }
-  const meta: string[] = [];
-  if (input.card_slot) meta.push(escapeHtml(input.card_slot));
-  if (input.device) meta.push(escapeHtml(input.device));
-  const formattedTime = formatTimestamp(input.timestamp);
-  if (formattedTime) meta.push(escapeHtml(formattedTime));
-  if (meta.length > 0) {
-    lines.push(`📱 ${meta.join(' · ')}`);
-  }
+
   const body = input.content.length > MAX_CONTENT_LENGTH
     ? `${input.content.slice(0, MAX_CONTENT_LENGTH)}\n…（内容过长已截断）`
     : input.content;
-  lines.push('', escapeHtml(body));
+  lines.push('', `<blockquote>${escapeHtml(body)}</blockquote>`);
+
+  const footer: string[] = [];
+  if (input.device) footer.push(escapeHtml(input.device));
+  const formattedTime = formatTimestamp(input.timestamp);
+  if (formattedTime) footer.push(escapeHtml(formattedTime));
+  if (footer.length > 0) {
+    lines.push(`<i>${footer.join(' · ')}</i>`);
+  }
+
   return lines.join('\n');
 }
 
