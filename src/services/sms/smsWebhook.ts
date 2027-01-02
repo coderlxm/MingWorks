@@ -3,6 +3,7 @@ import type { Telegraf } from 'telegraf';
 import { z } from 'zod';
 import { config } from '../../config/index.js';
 import { escapeHtml } from '../../utils/html.js';
+import { bjFormat } from '../../utils/time.js';
 
 const MAX_CONTENT_LENGTH = 3500;
 const OTP_HINT_PATTERN = /验证码|校验码|动态码|确认码|安全码|登录码|口令|\b(?:otp|code|pin|passcode|verification)\b/i;
@@ -51,16 +52,7 @@ function formatTimestamp(raw: string): string {
     const ms = raw.length === 10 ? Number(raw) * 1000 : Number(raw);
     const date = new Date(ms);
     if (!Number.isNaN(date.getTime())) {
-      return new Intl.DateTimeFormat('sv-SE', {
-        timeZone: 'Asia/Shanghai',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(date);
+      return bjFormat(date, 'YYYY-MM-DD HH:mm:ss');
     }
   }
   return raw;
