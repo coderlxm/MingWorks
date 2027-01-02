@@ -29,6 +29,7 @@ function authenticated(request) {
 app.addHook('onRequest', async (request, reply) => {
   if (!request.url.startsWith('/api/')) return
   reply.header('Cache-Control', 'no-store')
+  if (request.url === '/api/sms-webhook') return
   if (!['GET', 'HEAD'].includes(request.method) && request.headers.origin !== origin) {
     return reply.code(403).send({ error: '请求来源不匹配' })
   }
@@ -68,6 +69,19 @@ app.route({
     reply.code(response.status).type(response.headers.get('content-type') || 'application/json')
     return reply.send(Buffer.from(await response.arrayBuffer()))
   },
+})
+
+app.post('/api/sms-webhook', async (request, reply) => {
+  const token = typeof request.headers['x-webhook-token'] === 'string' ? request.headers['x-webhook-token'].trim() : ''
+  if (!token) return reply.code(401).send({ error: 'Unauthorized' })
+  const response = await fetch('http://127.0.0.1:3421/api/sms-webhook', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiToken}`, 'x-webhook-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify(request.body ?? {}),
+    signal: AbortSignal.timeout(15000),
+  })
+  reply.code(response.status).type(response.headers.get('content-type') || 'application/json')
+  return reply.send(Buffer.from(await response.arrayBuffer()))
 })
 
 await app.register(staticFiles, {

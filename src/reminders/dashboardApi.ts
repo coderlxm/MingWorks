@@ -9,6 +9,7 @@ import { actOnceReminder, actRuleReminder, actReminderRun, createOnceReminder, c
 import { onceItem, runItem, ruleView, readReminderBoard, readReminderList, readReminderHistory } from './dashboard.js';
 import { actLife, readLifeDashboard, updateLifeSettings } from './lifeDashboard.js';
 import { readServerHealthOverview, runServerHealthCheck } from '../services/monitoring/serverHealthRepository.js';
+import { sendSmsToTelegram, smsWebhookSchema, verifySmsWebhookToken } from '../services/sms/smsWebhook.js';
 
 const dateSchema = z.iso.date();
 const instantSchema = z.iso.datetime({ offset: true });
@@ -126,6 +127,16 @@ export async function startReminderDashboardApi(bot: Telegraf): Promise<void> {
     return actLife(bot, lifeKind.parse(request.params.kind), input.date, input.action);
   });
   api.put<{ Params: { kind: string } }>('/api/reminders/life/:kind/settings', async request => updateLifeSettings(bot, lifeKind.parse(request.params.kind), request.body));
+  api.post('/api/sms-webhook', async (request, reply) => {
+    const secret = process.env.SMS_WEBHOOK_SECRET?.trim();
+    if (!secret) return reply.code(503).send({ error: 'SMS webhook is not configured' });
+    const header = request.headers['x-webhook-token'];
+    const supplied = typeof header === 'string' ? header.trim() : '';
+    if (!verifySmsWebhookToken(supplied, secret)) return reply.code(401).send({ error: 'Unauthorized' });
+    const input = smsWebhookSchema.parse(request.body);
+    await sendSmsToTelegram(bot, input);
+    return { ok: true };
+  });
   await api.listen({ host: '127.0.0.1', port });
   process.once('SIGINT', () => { void api.close(); });
   process.once('SIGTERM', () => { void api.close(); });
