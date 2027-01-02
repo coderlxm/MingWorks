@@ -45,6 +45,27 @@ function resolveHeader(type: string): string {
   return '📩 <b>收到新短信</b>';
 }
 
+function formatTimestamp(raw: string): string {
+  if (!raw) return '';
+  if (/^\d{10,13}$/.test(raw)) {
+    const ms = raw.length === 10 ? Number(raw) * 1000 : Number(raw);
+    const date = new Date(ms);
+    if (!Number.isNaN(date.getTime())) {
+      return new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(date);
+    }
+  }
+  return raw;
+}
+
 export function formatSmsTelegramHtml(input: SmsWebhookInput): string {
   const lines: string[] = [resolveHeader(input.type)];
   const code = extractVerificationCode(input.content);
@@ -57,7 +78,8 @@ export function formatSmsTelegramHtml(input: SmsWebhookInput): string {
   const meta: string[] = [];
   if (input.card_slot) meta.push(escapeHtml(input.card_slot));
   if (input.device) meta.push(escapeHtml(input.device));
-  if (input.timestamp) meta.push(escapeHtml(input.timestamp));
+  const formattedTime = formatTimestamp(input.timestamp);
+  if (formattedTime) meta.push(escapeHtml(formattedTime));
   if (meta.length > 0) {
     lines.push(`📱 ${meta.join(' · ')}`);
   }
